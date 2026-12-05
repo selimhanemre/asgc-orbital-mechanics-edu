@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>ASGC Orbital Mechanics Tool | Interactive Course</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Full-Height Sidebar: Lessons 1-15 -->
+    <aside class="sidebar" aria-label="Course syllabus">
+      <div class="sidebar-header">
+        <h1>ASGC Orbital Tool</h1>
+        <p class="sidebar-subtitle">Orbital Mechanics Course (15 Lessons)</p>
+        <div class="progress-summary" aria-live="polite">
+          <span id="progress-count">0 / 15 Completed</span>
+          <div class="progress-track" aria-hidden="true">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <nav class="lesson-nav" aria-label="Orbital mechanics lessons">
+        <div id="lesson-list" class="lesson-list"></div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="open-reset-btn" type="button" class="btn btn-ghost btn-sm">
+          Reset Progress
+        </button>
+      </div>
+    </aside>
+
+    <!-- Right Workspace: Main Simulation View (Top) + Bottom Console (Bottom) -->
+    <main class="workspace">
+      <!-- Top-Right Main Simulation View (~65-70% height) -->
+      <section class="sim-stage" aria-label="Interactive orbital simulation">
+        <canvas id="sim-canvas" aria-label="Orbital mechanics visualization canvas"></canvas>
+
+        <!-- Top HUD Bar (Flex: prevents telemetry & actions overlap) -->
+        <div class="sim-hud-bar">
+          <div id="telemetry-hud" class="hud-telemetry"></div>
+          <div class="hud-actions">
+            <div id="scale-badge" class="scale-badge" aria-label="Visual scale">True 2D</div>
+            <button
+              id="toggle-math-btn"
+              type="button"
+              class="btn btn-chip"
+              aria-expanded="false"
+              aria-controls="math-panel"
+            >
+              Show Math
+            </button>
+          </div>
+        </div>
+
+        <!-- Expandable Show Math Overlay -->
+        <section id="math-panel" class="math-panel" aria-labelledby="math-panel-title" hidden>
+          <div class="math-panel-header">
+            <h2 id="math-panel-title">Orbital Math &amp; Formulas</h2>
+            <button id="close-math-btn" type="button" class="btn-icon" aria-label="Close math overlay">✕</button>
+          </div>
+          <div id="math-content" class="math-content"></div>
+        </section>
+
+        <!-- Compact Legend Overlay (Bottom-Left of Canvas) -->
+        <div id="canvas-legend" class="canvas-legend" aria-hidden="true">
+          <span class="legend-item"><i class="swatch swatch-sat"></i> Orbit</span>
+          <span class="legend-item"><i class="swatch swatch-ghost"></i> Planned</span>
+          <span class="legend-item"><i class="swatch swatch-target"></i> Target</span>
+        </div>
+      </section>
+
+      <!-- Bottom Console (~30-35% height): Reading -> Controls -> Complete > CTA -->
+      <section class="bottom-console" aria-label="Lesson guide and simulation controls">
+        <div class="reading-band">
+          <div class="lesson-heading-row">
+            <h2 id="lesson-title">L1: Loading...</h2>
+            <div id="goal-pill" class="goal-pill" role="status" aria-live="polite">
+              Goal: Pending
+            </div>
+          </div>
+          <p id="lesson-reading" class="lesson-reading"></p>
+          <p id="goal-detail" class="goal-detail"></p>
+        </div>
+
+        <div class="controls-band">
+          <!-- Shared Playback & Human-Labeled Time Warp -->
+          <div class="playback-group" role="group" aria-label="Simulation playback">
+            <button id="play-pause-btn" type="button" class="btn btn-secondary">
+              ⏸ Pause
+            </button>
+            <button id="reset-sim-btn" type="button" class="btn btn-secondary">
+              ↺ Reset
+            </button>
+            <label class="warp-control">
+              <span class="control-label">Time Warp</span>
+              <select id="warp-select" class="select-input"></select>
+            </label>
+          </div>
+
+          <!-- Tailored Per-Lesson Sliders & Buttons -->
+          <div id="lesson-controls" class="lesson-controls" role="group" aria-label="Lesson parameters"></div>
+
+          <!-- Gated Bottom-Right CTA -->
+          <div class="cta-group">
+            <button
+              id="complete-btn"
+              type="button"
+              class="btn btn-complete"
+              aria-disabled="true"
+              aria-describedby="goal-pill"
+            >
+              Complete &gt;
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Native Modal Confirmation for Reset Progress -->
+  <dialog id="reset-dialog" closedby="any" aria-labelledby="reset-dialog-title">
+    <form method="dialog" class="dialog-body">
+      <h1 id="reset-dialog-title">Reset Course Progress?</h1>
+      <p>This will clear all completed lesson checkmarks and capstone badges saved in this browser.</p>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+        <button type="submit" value="confirm" class="btn btn-danger">Reset All</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
