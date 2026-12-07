@@ -68,10 +68,9 @@ export function orbitFromState2D(pos, vel) {
   const r = Math.hypot(x, y);
   const vSq = vx * vx + vy * vy;
   const v = Math.sqrt(vSq);
-  const h = x * vy - y * vx; // z-component of specific angular momentum
+  const h = x * vy - y * vx;
   const rdotv = x * vx + y * vy;
 
-  // Eccentricity vector: e = ((v^2 - mu/r)*r - (r.v)*v) / mu
   const ex = ((vSq - MU_EARTH / r) * x - rdotv * vx) / MU_EARTH;
   const ey = ((vSq - MU_EARTH / r) * y - rdotv * vy) / MU_EARTH;
   const e = Math.hypot(ex, ey);
@@ -104,9 +103,7 @@ export function orbitFromState2D(pos, vel) {
     stateType = 'Atmospheric Re-entry';
   }
 
-  // Argument of perigee in orbital plane
   const omega = e > 1e-6 ? Math.atan2(ey, ex) : Math.atan2(y, x);
-  // True anomaly nu
   const theta = Math.atan2(y, x);
   let nu = theta - omega;
   while (nu > Math.PI) nu -= 2 * Math.PI;
@@ -133,9 +130,6 @@ export function orbitFromState2D(pos, vel) {
   };
 }
 
-/**
- * Solve Kepler's equation M = E - e sin(E) using Newton-Raphson.
- */
 export function solveEccentricAnomaly(M, e) {
   const mNorm = ((M % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
   let E = e < 0.8 ? mNorm : Math.PI;
@@ -162,9 +156,6 @@ export function meanAnomalyFromTrue(nu, e) {
   return E - e * Math.sin(E);
 }
 
-/**
- * Given orbital elements (a, e, omega) and true anomaly nu, return [x, y] (km) and [vx, vy] (km/s).
- */
 export function stateFromElements2D(a, e, omega, nu, prograde = true) {
   const p = a * (1 - e * e);
   const r = p / (1 + e * Math.cos(nu));
@@ -187,9 +178,6 @@ export function stateFromElements2D(a, e, omega, nu, prograde = true) {
   };
 }
 
-/**
- * Sample points along a 2D conic section (for rendering ellipses & ghost orbits).
- */
 export function sampleOrbitPoints2D(orbit, segments = 180) {
   const pts = [];
   if (orbit.e < 0.995 && Number.isFinite(orbit.a) && orbit.a > 0) {
@@ -201,7 +189,6 @@ export function sampleOrbitPoints2D(orbit, segments = 180) {
     }
     return { pts, closed: true };
   }
-  // Hyperbolic / Parabolic escape branch within visible limit
   const maxNu = Math.acos(clamp(-1 / Math.max(orbit.e, 1.0001), -1, 1)) * 0.92;
   for (let i = 0; i <= segments; i += 1) {
     const nu = -maxNu + (i / segments) * (2 * maxNu);
@@ -215,9 +202,6 @@ export function sampleOrbitPoints2D(orbit, segments = 180) {
   return { pts, closed: false };
 }
 
-/**
- * Symplectic Velocity-Verlet step for Newton's Cannonball (L1) so energy stays accurate.
- */
 export function stepGravity2D(pos, vel, dtSeconds, subSteps = 8) {
   const h = dtSeconds / subSteps;
   let [x, y] = pos;
@@ -279,9 +263,6 @@ export function combinedBurnDeltaV(v1Kms, v2Kms, deltaIncDeg) {
   return Math.sqrt(Math.max(0, v1Kms * v1Kms + v2Kms * v2Kms - 2 * v1Kms * v2Kms * Math.cos(rad)));
 }
 
-/**
- * Spherical launch geometry: cos(i) = cos(lat) * sin(azimuth)
- */
 export function launchInclinationDeg(latDeg, azDeg) {
   const cosI = clamp(Math.cos(latDeg * DEG2RAD) * Math.sin(azDeg * DEG2RAD), -1, 1);
   return Math.acos(cosI) * RAD2DEG;
@@ -291,21 +272,39 @@ export function launchSpinAssist(latDeg, azDeg) {
   return V_EQ_SPIN * Math.cos(latDeg * DEG2RAD) * Math.sin(azDeg * DEG2RAD);
 }
 
-/**
- * Compute orbital unit normal vector from ECI launch site position (lat, lon) and azimuth (deg CW from North).
- * Then measure exact 3D angular separation against a target orbital plane (targetIncDeg, targetRaanDeg).
- */
+export function computeAscNodeFromLaunch(latDeg, lonDeg, azDeg) {
+  const phi = latDeg * DEG2RAD;
+  const lam = lonDeg * DEG2RAD;
+  const az = azDeg * DEG2RAD;
+
+  const rx = Math.cos(phi) * Math.cos(lam);
+  const ry = Math.cos(phi) * Math.sin(lam);
+  const rz = Math.sin(phi);
+
+  const ex = -Math.sin(lam);
+  const ey = Math.cos(lam);
+  const nx = -Math.sin(phi) * Math.cos(lam);
+  const ny = -Math.sin(phi) * Math.sin(lam);
+  const nz = Math.cos(phi);
+
+  const ux = Math.cos(az) * nx + Math.sin(az) * ex;
+  const uy = Math.cos(az) * ny + Math.sin(az) * ey;
+  const uz = Math.cos(az) * nz;
+
+  const hx = ry * uz - rz * uy;
+  const hy = rz * ux - rx * uz;
+  return Math.atan2(hx, -hy) * RAD2DEG;
+}
+
 export function launchPlaneErrorDeg(latDeg, lonDeg, azDeg, targetIncDeg, targetRaanDeg = 0) {
   const phi = latDeg * DEG2RAD;
   const lam = lonDeg * DEG2RAD;
   const az = azDeg * DEG2RAD;
 
-  // Radial unit vector rHat at launch site
   const rx = Math.cos(phi) * Math.cos(lam);
   const ry = Math.cos(phi) * Math.sin(lam);
   const rz = Math.sin(phi);
 
-  // Local East and North unit vectors
   const ex = -Math.sin(lam);
   const ey = Math.cos(lam);
   const ez = 0;
@@ -314,17 +313,14 @@ export function launchPlaneErrorDeg(latDeg, lonDeg, azDeg, targetIncDeg, targetR
   const ny = -Math.sin(phi) * Math.sin(lam);
   const nz = Math.cos(phi);
 
-  // Tangent launch direction u = cos(az)*N + sin(az)*E
   const ux = Math.cos(az) * nx + Math.sin(az) * ex;
   const uy = Math.cos(az) * ny + Math.sin(az) * ey;
   const uz = Math.cos(az) * nz + Math.sin(az) * ez;
 
-  // Orbital angular momentum normal hHat = rHat x u
   const hx = ry * uz - rz * uy;
   const hy = rz * ux - rx * uz;
   const hz = rx * uy - ry * ux;
 
-  // Target orbital plane normal nTarget = [sin(i)*sin(raan), -sin(i)*cos(raan), cos(i)]
   const ti = targetIncDeg * DEG2RAD;
   const tr = targetRaanDeg * DEG2RAD;
   const tx = Math.sin(ti) * Math.sin(tr);
@@ -335,12 +331,20 @@ export function launchPlaneErrorDeg(latDeg, lonDeg, azDeg, targetIncDeg, targetR
   return Math.acos(dot) * RAD2DEG;
 }
 
-/**
- * Sun-synchronous nodal precession rate (deg/day). Target is +0.9856 deg/day.
- */
+export function planeAngleDiffDeg(inc1Deg, raan1Deg, inc2Deg, raan2Deg) {
+  const i1 = inc1Deg * DEG2RAD;
+  const r1 = raan1Deg * DEG2RAD;
+  const i2 = inc2Deg * DEG2RAD;
+  const r2 = raan2Deg * DEG2RAD;
+  const n1 = [Math.sin(i1) * Math.sin(r1), -Math.sin(i1) * Math.cos(r1), Math.cos(i1)];
+  const n2 = [Math.sin(i2) * Math.sin(r2), -Math.sin(i2) * Math.cos(r2), Math.cos(i2)];
+  const dot = clamp(n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2], -1, 1);
+  return Math.acos(dot) * RAD2DEG;
+}
+
 export function j2NodalDriftDegPerDay(altKm, e, incDeg) {
   const a = R_EARTH + altKm;
-  const n = Math.sqrt(MU_EARTH / (a * a * a)); // rad/s
+  const n = Math.sqrt(MU_EARTH / (a * a * a));
   const p = a * (1 - e * e);
   const ratio = R_EARTH_EQ / p;
   const omegaDotRadS = -1.5 * n * J2_EARTH * ratio * ratio * Math.cos(incDeg * DEG2RAD);
@@ -357,14 +361,9 @@ export function ssoInclinationDeg(altKm, e = 0) {
   return Math.acos(cosI) * RAD2DEG;
 }
 
-/**
- * Compute % of orbital period spent at latitude >= minLatDeg for given apses & inclination.
- * Assumes apogee is over the Northern Hemisphere (argPerigee = 270 deg => perigee at South, apogee at +i).
- */
 export function molniyaNorthernDwellPct(hpKm, haKm, incDeg, minLatDeg = 45, argPerigeeDeg = 270) {
   const rp = R_EARTH + hpKm;
   const ra = R_EARTH + haKm;
-  const a = (rp + ra) / 2;
   const e = (ra - rp) / (ra + rp);
   const incRad = incDeg * DEG2RAD;
   const wRad = argPerigeeDeg * DEG2RAD;
@@ -382,9 +381,6 @@ export function molniyaNorthernDwellPct(hpKm, haKm, incDeg, minLatDeg = 45, argP
   return (northernCount / samples) * 100;
 }
 
-/**
- * Coverage footprint & signal latency metrics for a given altitude (km).
- */
 export function coverageFootprint(altKm, minElevDeg = 5) {
   const r = R_EARTH + altKm;
   const rho = Math.asin(clamp((R_EARTH * Math.cos(minElevDeg * DEG2RAD)) / r, 0, 1));
@@ -400,81 +396,62 @@ export function coverageFootprint(altKm, minElevDeg = 5) {
 }
 
 /**
- * Conceptual equatorial ascent model for Lesson 10 (target 400 km circular orbit).
+ * Conceptual equatorial ascent model for Lesson 10 (target 400 km circular LEO).
+ * Incorporates East/West spin direction, Sideways Tilt (0-100%), and Turn Start Altitude (10-200 km).
  */
-export function computeEquatorialLaunchOutcome(direction, pitchPct) {
+export function computeEquatorialLaunchOutcome(direction, tiltPct, turnStartKm = 70) {
   const targetAltKm = 400;
   const targetR = R_EARTH + targetAltKm;
-  const vCirc = circularSpeed(targetAltKm + R_EARTH);
-
-  if (direction === 'vertical') {
-    const peakAlt = 450 + pitchPct * 4;
-    return {
-      success: false,
-      outcome: 'Suborbital (Falls straight back)',
-      hp: -R_EARTH,
-      ha: peakAlt,
-      e: 1.0,
-      spinAssist: 0,
-      horizSpeed: 0.15,
-      dvSpent: 4.8,
-      dvCap: 9.0,
-      trajectoryType: 'vertical',
-    };
-  }
+  const vCirc = circularSpeed(targetR);
+  const dvCap = 9.0;
 
   const spinAssist = direction === 'east' ? V_EQ_SPIN : -V_EQ_SPIN;
-  const dvCap = 9.0;
-  const eff = clamp(pitchPct / 100, 0, 1);
-  // Efficient gravity turn (>= 75%) minimizes gravity loss and achieves circular horizontal speed
-  const extraLoss = eff >= 0.75 ? (1 - eff) * 1.1 : (0.75 - eff) * 2.8 + 0.275;
-  const dvNeededForCirc = vCirc + LAUNCH_LOSS_DV + extraLoss - spinAssist;
+  const eff = clamp(tiltPct / 100, 0, 1);
 
-  // Horizontal speed fraction ramps up across pitchPct; >= 75% enters >= 99.65% of circular speed if fuel allows
-  const horizFrac =
-    eff >= 0.75
-      ? 0.9965 + ((eff - 0.75) / 0.25) * 0.0035
-      : 0.22 + (eff / 0.75) * 0.7765;
-  const maxAvailableOrbitalSpeed = Math.min(vCirc, dvCap - LAUNCH_LOSS_DV - extraLoss + spinAssist);
-  const achievedHorizSpeed = Math.max(0.5, maxAvailableOrbitalSpeed * horizFrac);
-
-  // Orbit at apogee/insertion radius 400 km
-  const ratioSq = (achievedHorizSpeed / vCirc) ** 2;
-  if (ratioSq >= 1.98) {
-    return {
-      success: false,
-      outcome: 'Escape',
-      hp: targetAltKm,
-      ha: Infinity,
-      e: 1.0,
-      spinAssist,
-      horizSpeed: achievedHorizSpeed,
-      dvSpent: dvNeededForCirc,
-      dvCap,
-      trajectoryType: 'escape',
-    };
+  // Drag penalty below 45 km; vertical gravity penalty above 130 km
+  let turnLoss = 0;
+  if (turnStartKm < 45) {
+    turnLoss = ((45 - turnStartKm) / 35) * 0.95;
+  } else if (turnStartKm > 130) {
+    turnLoss = ((turnStartKm - 130) / 70) * 0.65;
   }
 
+  const pitchPenalty = eff >= 0.75 ? (1 - eff) * 0.9 : (0.75 - eff) * 2.8 + 0.225;
+  const extraLoss = turnLoss + pitchPenalty;
+  const dvNeededForCirc = vCirc + LAUNCH_LOSS_DV + extraLoss - spinAssist;
+
+  const horizFrac =
+    eff >= 0.75
+      ? 0.9982 + ((eff - 0.75) / 0.25) * 0.0018
+      : 0.12 + (eff / 0.75) * 0.8782;
+
+  const maxAvailableOrbitalSpeed = Math.min(vCirc, dvCap - LAUNCH_LOSS_DV - extraLoss + spinAssist);
+  const achievedHorizSpeed = Math.max(0.4, maxAvailableOrbitalSpeed * horizFrac);
+
+  const ratioSq = (achievedHorizSpeed / vCirc) ** 2;
   const oppR = targetR * (ratioSq / Math.max(0.05, 2 - ratioSq));
   const rp = Math.min(targetR, oppR);
   const ra = Math.max(targetR, oppR);
   const hp = rp - R_EARTH;
   const ha = ra - R_EARTH;
   const e = (ra - rp) / (ra + rp);
-  const dvSpent = Math.min(dvCap + 0.8, dvNeededForCirc);
+  const dvSpent = Math.min(dvCap + 1.1, dvNeededForCirc);
 
   const success =
     direction === 'east' &&
-    pitchPct >= 75 &&
+    tiltPct >= 75 &&
+    turnStartKm >= 45 &&
+    turnStartKm <= 130 &&
     hp >= 350 &&
-    ha <= 460 &&
+    ha <= 450 &&
     e <= 0.03 &&
     dvSpent <= dvCap;
 
-  let outcome = 'Stable Circular Orbit';
+  let outcome = 'Stable Circular 400 km LEO';
   if (hp < 150) outcome = 'Suborbital Impact (Insufficient Horizontal Speed)';
   else if (dvSpent > dvCap) outcome = 'Out of Fuel Before Circularizing';
-  else if (!success) outcome = 'Eccentric / Incomplete Turn';
+  else if (turnStartKm < 45) outcome = 'Excess Air Drag (Turn Started Too Low)';
+  else if (!success) outcome = 'Incomplete Turn / High Gravity Loss';
 
   return {
     success,
@@ -486,22 +463,23 @@ export function computeEquatorialLaunchOutcome(direction, pitchPct) {
     horizSpeed: achievedHorizSpeed,
     dvSpent,
     dvCap,
-    trajectoryType: direction,
+    turnLoss,
+    direction,
     targetR,
   };
 }
 
 /**
- * Compute surface-to-target mission Δv breakdown for Lesson 14 & Lesson 15.
+ * Compute surface-to-target mission Δv breakdown with continuous apogeeSharePct (0-100%).
  */
 export function computeMissionBudget({
   siteLatDeg,
-  azDeg,
+  azDeg = 90,
   parkingAltKm = 200,
   targetHpKm,
   targetHaKm,
   targetIncDeg,
-  planeChangeStrategy = 'apogee', // 'leo' | 'apogee'
+  apogeeSharePct = 100, // 0 = fix all tilt in LEO, 100 = fix all tilt at apogee
 }) {
   const rPark = R_EARTH + parkingAltKm;
   const vPark = circularSpeed(rPark);
@@ -518,24 +496,19 @@ export function computeMissionBudget({
   const aFinal = (rpTarget + raTarget) / 2;
   const vFinalApogee = visViva(raTarget, aFinal);
 
-  const deltaIncDeg = Math.abs(initialIncDeg - targetIncDeg);
+  const totalDeltaInc = Math.abs(initialIncDeg - targetIncDeg);
+  const apogeeFrac = clamp(apogeeSharePct / 100, 0, 1);
+  const leoDeltaI = totalDeltaInc * (1 - apogeeFrac);
+  const apogeeDeltaI = totalDeltaInc * apogeeFrac;
 
-  let leoPlaneDv = 0;
-  let burn1Dv = Math.abs(vTxPerigee - vPark);
-  let burn2Dv = 0;
-
-  if (planeChangeStrategy === 'leo') {
-    leoPlaneDv = planeChangeDeltaV(vPark, deltaIncDeg);
-    burn2Dv = Math.abs(vFinalApogee - vTxApogee);
-  } else {
-    burn2Dv = combinedBurnDeltaV(vTxApogee, vFinalApogee, deltaIncDeg);
-  }
-
+  const leoPlaneDv = planeChangeDeltaV(vPark, leoDeltaI);
+  const burn1Dv = Math.abs(vTxPerigee - vPark);
+  const burn2Dv = combinedBurnDeltaV(vTxApogee, vFinalApogee, apogeeDeltaI);
   const totalDv = launchDv + leoPlaneDv + burn1Dv + burn2Dv;
 
   return {
     initialIncDeg,
-    deltaIncDeg,
+    deltaIncDeg: totalDeltaInc,
     spinAssist,
     launchDv,
     leoPlaneDv,
@@ -562,6 +535,16 @@ export function classifyInclination(incDeg) {
   if (incDeg < 87) return 'Prograde Inclined';
   if (incDeg <= 93) return 'Polar';
   return 'Retrograde';
+}
+
+export function isGeoLockedOrbit(orbit, incDeg = 0) {
+  return (
+    Math.abs(orbit.hp - 35786) <= 450 &&
+    Number.isFinite(orbit.ha) &&
+    Math.abs(orbit.ha - 35786) <= 450 &&
+    orbit.e <= 0.03 &&
+    incDeg <= 2.5
+  );
 }
 
 export function getSiderealDaySec() {

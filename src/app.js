@@ -1,8 +1,8 @@
 import { evaluateChallenge } from './challenges.js';
 import {
-  CAPSTONE_BRIEFS,
   GEO_ALT_KM,
   LAUNCH_SITES,
+  MISSION_BRIEFS,
   MU_EARTH,
   OMEGA_EARTH,
   R_EARTH,
@@ -13,14 +13,17 @@ import {
   clamp,
   circularSpeed,
   combinedBurnDeltaV,
+  computeAscNodeFromLaunch,
   computeEquatorialLaunchOutcome,
   computeMissionBudget,
+  isGeoLockedOrbit,
   launchInclinationDeg,
   launchPlaneErrorDeg,
   launchSpinAssist,
   meanAnomalyFromTrue,
   orbitFromState2D,
   orbitalPeriod,
+  planeAngleDiffDeg,
   planeChangeDeltaV,
   stateFromElements2D,
   stepGravity2D,
@@ -41,19 +44,27 @@ const dom = {
   canvas: document.getElementById('sim-canvas'),
   telemetryHud: document.getElementById('telemetry-hud'),
   scaleBadge: document.getElementById('scale-badge'),
-  toggleMathBtn: document.getElementById('toggle-math-btn'),
-  closeMathBtn: document.getElementById('close-math-btn'),
-  mathPanel: document.getElementById('math-panel'),
-  mathContent: document.getElementById('math-content'),
+  openSlidesBtn: document.getElementById('open-slides-btn'),
+  canvasLegend: document.getElementById('canvas-legend'),
   lessonTitle: document.getElementById('lesson-title'),
   lessonReading: document.getElementById('lesson-reading'),
   goalPill: document.getElementById('goal-pill'),
   goalDetail: document.getElementById('goal-detail'),
+  mathContent: document.getElementById('math-content'),
   playPauseBtn: document.getElementById('play-pause-btn'),
   resetSimBtn: document.getElementById('reset-sim-btn'),
   warpSelect: document.getElementById('warp-select'),
   lessonControls: document.getElementById('lesson-controls'),
   completeBtn: document.getElementById('complete-btn'),
+  introDialog: document.getElementById('intro-dialog'),
+  introKicker: document.getElementById('intro-module-kicker'),
+  introTitle: document.getElementById('intro-dialog-title'),
+  introTrack: document.getElementById('intro-track'),
+  introMarkers: document.getElementById('intro-markers'),
+  introLiveStatus: document.getElementById('intro-live-status'),
+  introCloseBtn: document.getElementById('intro-close-btn'),
+  introSkipBtn: document.getElementById('intro-skip-btn'),
+  introNextBtn: document.getElementById('intro-next-btn'),
 };
 
 let progress = loadProgress();
@@ -65,14 +76,24 @@ let lastMathHtml = '';
 let lastGoalKey = '';
 let lastScaleText = '';
 
+// Intro Carousel state
+let introSlideIdx = 0;
+let introTotalSlides = 0;
+let introPendingIdx = null;
+let introLastSettledIdx = 0;
+let introScrollTimer = null;
+
 function getActiveLesson() {
   return LESSONS.find((l) => l.id === progress.activeLesson) || LESSONS[0];
 }
 
-function advanceKeplerState(pos, vel, dtSec) {
+function advanceKeplerState(pos, vel, dtSec, incDeg = 0) {
   const orbit = orbitFromState2D(pos, vel);
   if (orbit.energy < -1e-6 && orbit.e < 0.995 && Number.isFinite(orbit.a)) {
-    const n = Math.sqrt(MU_EARTH / (orbit.a * orbit.a * orbit.a));
+    // Keep GEO-locked orbits strictly synchronized with Earth's sidereal spin
+    const n = isGeoLockedOrbit(orbit, incDeg)
+      ? OMEGA_EARTH
+      : Math.sqrt(MU_EARTH / (orbit.a * orbit.a * orbit.a));
     const dir = orbit.h >= 0 ? 1 : -1;
     const M0 = meanAnomalyFromTrue(orbit.nu, orbit.e);
     const M1 = M0 + dir * n * dtSec;
@@ -143,6 +164,38 @@ function renderSidebar() {
   dom.progressFill.style.inlineSize = `${Math.round((count / LESSONS.length) * 100)}%`;
 }
 
+function renderDynamicLegend(lesson) {
+  dom.canvasLegend.innerHTML = '';
+  for (const item of lesson.legend || []) {
+    const span = document.createElement('span');
+    span.className = 'legend-item';
+
+    if (item.kind === 'arrow') {
+      const arrow = document.createElement('span');
+      arrow.className = 'legend-arrow';
+      arrow.style.color = item.color;
+      arrow.textContent = '→';
+      span.appendChild(arrow);
+    } else {
+      const swatch = document.createElement('i');
+      swatch.className = 'legend-swatch';
+      if (item.kind === 'dashed') {
+        swatch.classList.add('is-dashed');
+        swatch.style.color = item.color;
+      } else {
+        if (item.kind === 'dot') swatch.classList.add('is-dot');
+        swatch.style.background = item.color;
+      }
+      span.appendChild(swatch);
+    }
+
+    const txt = document.createElement('span');
+    txt.textContent = item.label;
+    span.appendChild(txt);
+    dom.canvasLegend.appendChild(span);
+  }
+}
+
 function renderWarpOptions(lesson) {
   dom.warpSelect.innerHTML = '';
   for (const warpVal of lesson.warps) {
@@ -170,7 +223,7 @@ function renderLessonControls() {
 
   for (const ctrl of lesson.controls) {
     if (ctrl.showWhen) {
-      const inOrbit = lesson.id === 15 && sim.capstone.launched;
+      const inOrbit = lesson.moduleId === 5 && sim.mission.launched;
       if (ctrl.showWhen === 'prelaunch' && inOrbit) continue;
       if (ctrl.showWhen === 'inorbit' && !inOrbit) continue;
     }
@@ -261,37 +314,33 @@ function renderLessonControls() {
 }
 
 function handleParamChange(lessonId, key, val) {
-  if (lessonId === 2 || lessonId === 3 || lessonId === 8) {
+  if (lessonId === 2 || lessonId === 3) {
     if (key === 'altitude') {
       sim.observeTimeSec = 0;
       sim.angleSwept = 0;
     }
   }
-  if (lessonId === 7 && key === 'inclination') {
+  if (lessonId === 7 && (key === 'inclination' || key === 'altitude')) {
     sim.maxLatObserved = 0;
   }
-  if (lessonId === 9 && key === 'explorerMode') {
-    if (val === 'sso') {
-      sim.params.inclination = 97.8;
-    } else {
-      sim.params.inclination = 63.4;
-      sim.params.apogeeAlt = 39870;
-    }
-    renderLessonControls();
+  if (lessonId === 10) {
+    sim.launchAnim.launched = false;
   }
-  if (lessonId === 11 && (key === 'siteId' || key === 'azimuth')) {
+  if (lessonId === 11) {
+    sim.missionAnim.launched = false;
+  }
+  if (lessonId === 12) {
+    if (key === 'scrubHours') {
+      sim.playing = false;
+      updatePlayPauseLabel();
+      sim.earthAngle = (val / 24) * 2 * Math.PI;
+    }
     sim.launchedOrbit = null;
   }
-  if (lessonId === 12 && key === 'scrubHours') {
+  if (lessonId === 17 && key === 'scrubHours') {
     sim.playing = false;
     updatePlayPauseLabel();
     sim.earthAngle = (val / 24) * 2 * Math.PI;
-    sim.launchedOrbit = null;
-  }
-  if (lessonId === 15 && key === 'briefId') {
-    sim.capstone.launched = false;
-    sim.capstone.stableTimeSec = 0;
-    renderLessonControls();
   }
 }
 
@@ -341,28 +390,39 @@ function handleAction(action) {
     renderLessonControls();
   } else if (action === 'presetGeo') {
     sim.params.altitude = GEO_ALT_KM;
+    sim.theta = sim.earthAngle;
     sim.observeTimeSec = 0;
     renderLessonControls();
   } else if (action === 'launchEquator') {
     sim.launchAnim = {
       launched: true,
       progress: 0,
-      outcomeObj: computeEquatorialLaunchOutcome(sim.params.launchDir, sim.params.pitchPct),
+      startPadAngle: Math.PI / 2 + sim.earthAngle,
+      outcomeObj: computeEquatorialLaunchOutcome(sim.params.launchDir, sim.params.tiltPct, sim.params.turnStartKm),
     };
     sim.playing = true;
     updatePlayPauseLabel();
-  } else if (action === 'launchGlobal') {
-    const site = LAUNCH_SITES.find((s) => s.id === sim.params.siteId) || LAUNCH_SITES[1];
+  } else if (action === 'runBudgetMission') {
+    const site = LAUNCH_SITES.find((s) => s.id === sim.params.siteId) || LAUNCH_SITES[4];
+    const budgetObj = computeMissionBudget({
+      siteLatDeg: site.latDeg,
+      azDeg: sim.params.azimuth,
+      parkingAltKm: 200,
+      targetHpKm: GEO_ALT_KM,
+      targetHaKm: GEO_ALT_KM,
+      targetIncDeg: 0,
+      apogeeSharePct: sim.params.apogeeSharePct,
+    });
+    sim.missionAnim = { launched: true, progress: 0, budgetObj };
     sim.launchedOrbit = {
       siteId: site.id,
-      siteName: site.shortName,
-      incDeg: launchInclinationDeg(site.latDeg, sim.params.azimuth),
-      spinAssist: launchSpinAssist(site.latDeg, sim.params.azimuth),
+      incDeg: budgetObj.initialIncDeg,
+      raanDeg: computeAscNodeFromLaunch(site.latDeg, site.lonDeg, sim.params.azimuth),
     };
     sim.playing = true;
     updatePlayPauseLabel();
   } else if (action === 'launchWindow') {
-    const site = LAUNCH_SITES[1];
+    const site = LAUNCH_SITES.find((s) => s.id === sim.params.siteId) || LAUNCH_SITES[4];
     const earthRotDeg = (sim.earthAngle * 180) / Math.PI;
     const err = launchPlaneErrorDeg(site.latDeg, site.lonDeg + earthRotDeg, sim.params.azimuth, 51.6, 0);
     const planeDv = planeChangeDeltaV(7.67, err);
@@ -370,35 +430,29 @@ function handleAction(action) {
       siteId: site.id,
       siteName: site.shortName,
       incDeg: launchInclinationDeg(site.latDeg, sim.params.azimuth),
+      raanDeg: computeAscNodeFromLaunch(site.latDeg, site.lonDeg + earthRotDeg, sim.params.azimuth),
+      altitudeKm: sim.params.insertionAlt,
       planeErrorDeg: err,
       planeChangeDvSpent: planeDv,
     };
     sim.playing = true;
     updatePlayPauseLabel();
-  } else if (action === 'runBudgetMission') {
+  } else if (action === 'missionLaunch') {
     const site = LAUNCH_SITES.find((s) => s.id === sim.params.siteId) || LAUNCH_SITES[0];
-    const budgetObj = computeMissionBudget({
-      siteLatDeg: site.latDeg,
-      azDeg: 90,
-      parkingAltKm: 200,
-      targetHpKm: GEO_ALT_KM,
-      targetHaKm: GEO_ALT_KM,
-      targetIncDeg: 0,
-      planeChangeStrategy: sim.params.planeChangeStrategy,
-    });
-    sim.missionAnim = { launched: true, progress: 0, budgetObj };
-    sim.playing = true;
-    updatePlayPauseLabel();
-  } else if (action === 'capstoneLaunch') {
-    const site = LAUNCH_SITES.find((s) => s.id === sim.params.siteId) || LAUNCH_SITES[0];
+    const earthRotDeg = (sim.earthAngle * 180) / Math.PI;
     const parkR = R_EARTH + sim.params.parkingAlt;
     const vPark = circularSpeed(parkR);
     const assist = launchSpinAssist(site.latDeg, sim.params.azimuth);
     const inc = launchInclinationDeg(site.latDeg, sim.params.azimuth);
-    sim.capstone = {
+    const raan = computeAscNodeFromLaunch(site.latDeg, site.lonDeg + earthRotDeg, sim.params.azimuth);
+    // Align initial orbital phase to Earth longitude so GEO hovers right over launch meridian
+    const initNu = (site.lonDeg + earthRotDeg - raan) * (Math.PI / 180);
+    const initState = stateFromElements2D(parkR, 0, 0, initNu);
+    sim.mission = {
       launched: true,
-      sat: { pos: [parkR, 0], vel: [0, vPark], trail: [] },
+      sat: { pos: initState.pos, vel: initState.vel, trail: [] },
       incDeg: inc,
+      raanDeg: raan,
       totalDv: vPark + 1.5 - assist,
       burnCount: 0,
       stableTimeSec: 0,
@@ -408,69 +462,188 @@ function handleAction(action) {
     sim.playing = true;
     updatePlayPauseLabel();
     renderLessonControls();
-  } else if (action === 'capstoneWarpApsis') {
-    warpSatToNextApsis(sim.capstone.sat);
-    sim.capstone.stableTimeSec = 0;
-  } else if (action === 'capstoneFireBurn') {
+  } else if (action === 'missionWarpApsis') {
+    warpSatToNextApsis(sim.mission.sat);
+    sim.mission.stableTimeSec = 0;
+  } else if (action === 'missionFireBurn') {
     const dvSpeed = sim.params.plannedDv || 0;
     const dInc = sim.params.deltaInc || 0;
     if (Math.abs(dvSpeed) < 0.005 && Math.abs(dInc) < 0.05) return;
-    const vOld = Math.hypot(sim.capstone.sat.vel[0], sim.capstone.sat.vel[1]);
+    const vOld = Math.hypot(sim.mission.sat.vel[0], sim.mission.sat.vel[1]);
     const vNew = Math.max(0.1, vOld + dvSpeed);
     const scale = vNew / Math.max(0.001, vOld);
-    sim.capstone.sat.vel = [sim.capstone.sat.vel[0] * scale, sim.capstone.sat.vel[1] * scale];
-    sim.capstone.incDeg = clamp(sim.capstone.incDeg + dInc, 0, 180);
-    sim.capstone.totalDv += combinedBurnDeltaV(vOld, vNew, dInc);
-    sim.capstone.burnCount += 1;
-    sim.capstone.stableTimeSec = 0;
+    sim.mission.sat.vel = [sim.mission.sat.vel[0] * scale, sim.mission.sat.vel[1] * scale];
+    sim.mission.incDeg = clamp(sim.mission.incDeg + dInc, 0, 180);
+    sim.mission.totalDv += combinedBurnDeltaV(vOld, vNew, dInc);
+    sim.mission.burnCount += 1;
+    sim.mission.stableTimeSec = 0;
     sim.params.plannedDv = 0;
     sim.params.deltaInc = 0;
     renderLessonControls();
-  } else if (action === 'capstoneResetLaunch') {
-    sim.capstone.launched = false;
-    sim.capstone.stableTimeSec = 0;
+  } else if (action === 'missionResetLaunch') {
+    sim.mission.launched = false;
+    sim.mission.stableTimeSec = 0;
     renderLessonControls();
   }
 
-  if (lesson.id === 15) {
-    // Update brief text in math panel when switching state
-    updateReadouts();
+  updateReadouts(true);
+}
+
+/* ---------------- Intro Carousel Modal ---------------- */
+function openIntroCarousel(lesson, forceOpen = false) {
+  if (!forceOpen && progress.viewedIntros.includes(lesson.id)) return;
+  const mod = MODULES.find((m) => m.id === lesson.moduleId);
+  const slides = lesson.slides || [];
+  if (!slides.length) return;
+
+  dom.introKicker.textContent = mod ? mod.title : 'OrbitLab Edu';
+  dom.introTitle.textContent = lesson.title;
+  dom.introTrack.innerHTML = '';
+  dom.introMarkers.innerHTML = '';
+  introTotalSlides = slides.length;
+  introSlideIdx = 0;
+  introLastSettledIdx = 0;
+  introPendingIdx = null;
+  dom.introLiveStatus.textContent = '';
+
+  slides.forEach((s, idx) => {
+    const card = document.createElement('div');
+    card.className = 'carousel-slide';
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-roledescription', 'slide');
+    card.setAttribute('aria-label', `${idx + 1} of ${slides.length}`);
+    card.dataset.markerName = `Go to slide ${idx + 1}`;
+
+    const h2 = document.createElement('h2');
+    h2.textContent = s.title;
+    const p = document.createElement('p');
+    p.textContent = s.body;
+    card.append(h2, p);
+
+    if (s.callout) {
+      const box = document.createElement('div');
+      box.className = 'slide-callout';
+      box.textContent = s.callout;
+      card.appendChild(box);
+    }
+    dom.introTrack.appendChild(card);
+
+    const markerBtn = document.createElement('button');
+    markerBtn.type = 'button';
+    markerBtn.className = 'marker-btn';
+    markerBtn.setAttribute('aria-label', `Slide ${idx + 1} of ${slides.length}`);
+    if (idx === 0) markerBtn.setAttribute('aria-current', 'true');
+    const dot = document.createElement('span');
+    dot.className = 'marker-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    markerBtn.appendChild(dot);
+    markerBtn.addEventListener('click', () => scrollToSlide(idx));
+    dom.introMarkers.appendChild(markerBtn);
+  });
+
+  syncCarouselButtons(0);
+  if (!dom.introDialog.open) {
+    dom.introDialog.showModal();
+  }
+  dom.introTrack.scrollLeft = 0;
+}
+
+function markIntroViewed(lessonId) {
+  if (!progress.viewedIntros.includes(lessonId)) {
+    progress.viewedIntros.push(lessonId);
+    saveProgress(progress);
   }
 }
 
+function closeIntroCarousel() {
+  markIntroViewed(getActiveLesson().id);
+  if (dom.introDialog.open) {
+    dom.introDialog.close();
+  }
+}
+
+function scrollToSlide(targetIdx) {
+  const slides = dom.introTrack.children;
+  if (!slides.length) return;
+  const clamped = clamp(targetIdx, 0, slides.length - 1);
+  introPendingIdx = clamped;
+  introSlideIdx = clamped;
+  syncCarouselButtons(clamped);
+  const targetEl = slides[clamped];
+  const offset = targetEl.offsetLeft - dom.introTrack.offsetLeft;
+  dom.introTrack.scrollTo({ left: offset });
+}
+
+function syncCarouselButtons(activeIdx) {
+  const markers = dom.introMarkers.querySelectorAll('.marker-btn');
+  markers.forEach((btn, idx) => {
+    if (idx === activeIdx) btn.setAttribute('aria-current', 'true');
+    else btn.removeAttribute('aria-current');
+  });
+  const isLast = activeIdx >= introTotalSlides - 1;
+  dom.introNextBtn.textContent = isLast ? 'Start Lesson' : 'Next >';
+}
+
+function nearestSlideIndex() {
+  const track = dom.introTrack;
+  const slides = track.children;
+  if (!slides.length) return 0;
+  const center = track.scrollLeft + track.clientWidth / 2;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < slides.length; i += 1) {
+    const sCenter = slides[i].offsetLeft - track.offsetLeft + slides[i].offsetWidth / 2;
+    const dist = Math.abs(sCenter - center);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function handleCarouselSettle() {
+  const settled = nearestSlideIndex();
+  introPendingIdx = null;
+  introSlideIdx = settled;
+  syncCarouselButtons(settled);
+  if (settled !== introLastSettledIdx) {
+    introLastSettledIdx = settled;
+    dom.introLiveStatus.textContent = `Slide ${settled + 1} of ${introTotalSlides}`;
+  }
+}
+
+/* ---------------- Lesson Switching & UI Updates ---------------- */
 function selectLesson(lessonId) {
   progress.activeLesson = lessonId;
   saveProgress(progress);
   sim = createInitialSimState(lessonId);
-  loadLessonUI();
+  loadLessonUI(true);
 }
 
-function loadLessonUI() {
+function loadLessonUI(shouldAutoOpenIntro = false) {
   const lesson = getActiveLesson();
-  document.title = `${lesson.shortTitle} | ASGC Orbital Mechanics Tool`;
+  document.title = `${lesson.shortTitle} | OrbitLab Edu`;
   dom.lessonTitle.textContent = lesson.title;
   dom.lessonReading.textContent = lesson.reading;
   renderSidebar();
+  renderDynamicLegend(lesson);
   renderWarpOptions(lesson);
   renderLessonControls();
   updatePlayPauseLabel();
-  syncMathPanelVisibility();
   updateReadouts(true);
+  if (shouldAutoOpenIntro) {
+    openIntroCarousel(lesson, false);
+  }
 }
 
 function updatePlayPauseLabel() {
   dom.playPauseBtn.textContent = sim.playing ? '⏸ Pause' : '▶ Play';
 }
 
-function syncMathPanelVisibility() {
-  dom.mathPanel.hidden = !progress.showMath;
-  dom.toggleMathBtn.setAttribute('aria-expanded', String(progress.showMath));
-}
-
 function updateReadouts(force = false) {
   const lesson = getActiveLesson();
 
-  // Telemetry HUD (update DOM only when values change)
   const items = lesson.getTelemetry(sim);
   const hudKey = JSON.stringify(items);
   if (force || hudKey !== lastHudKey) {
@@ -490,16 +663,12 @@ function updateReadouts(force = false) {
     }
   }
 
-  // Show Math content (update only when content changes)
-  if (progress.showMath) {
-    const mathHtml = lesson.getMath(sim);
-    if (force || mathHtml !== lastMathHtml) {
-      lastMathHtml = mathHtml;
-      dom.mathContent.innerHTML = mathHtml;
-    }
+  const mathHtml = lesson.getMath(sim);
+  if (force || mathHtml !== lastMathHtml) {
+    lastMathHtml = mathHtml;
+    dom.mathContent.innerHTML = mathHtml;
   }
 
-  // Challenge Status & Complete CTA (avoid re-announcing unchanged status)
   const evalResult = evaluateChallenge(lesson.id, sim);
   currentChallengePassed = evalResult.passed;
   const goalKey = `${evalResult.passed}|${evalResult.statusText}|${evalResult.detailText}|${lesson.id}`;
@@ -524,9 +693,12 @@ function stepSimulation(realDtSec) {
 
   const simDt = realDtSec * sim.warp;
   sim.simTime += simDt;
-
-  // Earth rotation advances in real sidereal rate
   sim.earthAngle += OMEGA_EARTH * simDt;
+
+  // Always advance ISS target marker in L17
+  if (lesson.id === 17) {
+    sim.issTheta += ((2 * Math.PI) / orbitalPeriod(R_EARTH + 400)) * simDt;
+  }
 
   if (lesson.id === 1 && sim.cannon.launched && !sim.cannon.impacted && !sim.cannon.escaped) {
     const step = stepGravity2D(sim.cannon.pos, sim.cannon.vel, simDt, 12);
@@ -535,9 +707,7 @@ function stepSimulation(realDtSec) {
     sim.cannon.impacted = step.impacted;
 
     const r = Math.hypot(step.pos[0], step.pos[1]);
-    if (r > 75000) {
-      sim.cannon.escaped = true;
-    }
+    if (r > 75000) sim.cannon.escaped = true;
 
     const ang = Math.atan2(step.pos[1], step.pos[0]);
     let dAng = ang - sim.cannon.lastAngle;
@@ -545,18 +715,17 @@ function stepSimulation(realDtSec) {
     while (dAng < -Math.PI) dAng += 2 * Math.PI;
     sim.cannon.sweptAngle += Math.abs(dAng);
     sim.cannon.lastAngle = ang;
-    if (sim.cannon.sweptAngle >= Math.PI * 1.98) {
-      sim.cannon.completedOrbit = true;
-    }
+    if (sim.cannon.sweptAngle >= Math.PI * 1.98) sim.cannon.completedOrbit = true;
 
     const lastPt = sim.cannon.trail[sim.cannon.trail.length - 1];
     if (!lastPt || Math.hypot(step.pos[0] - lastPt[0], step.pos[1] - lastPt[1]) > 180) {
       sim.cannon.trail.push([...step.pos]);
       if (sim.cannon.trail.length > 420) sim.cannon.trail.shift();
     }
-  } else if (lesson.id === 2 || lesson.id === 3 || lesson.id === 8) {
+  } else if (lesson.id === 2 || lesson.id === 3) {
     const r = R_EARTH + sim.params.altitude;
-    const omega = (2 * Math.PI) / orbitalPeriod(r);
+    const isGeo = lesson.id === 3 && Math.abs(sim.params.altitude - GEO_ALT_KM) <= 400;
+    const omega = isGeo ? OMEGA_EARTH : (2 * Math.PI) / orbitalPeriod(r);
     const dTheta = omega * simDt;
     sim.theta += dTheta;
     sim.angleSwept += dTheta;
@@ -564,13 +733,9 @@ function stepSimulation(realDtSec) {
     const omegaLeo = (2 * Math.PI) / orbitalPeriod(R_EARTH + 400);
     sim.refTheta += omegaLeo * simDt;
 
-    if (lesson.id === 2) {
-      const v = circularSpeed(r);
-      if (Math.abs(v - 4.5) <= 0.1) sim.observeTimeSec += realDtSec;
-      else sim.observeTimeSec = 0;
-    } else if (lesson.id === 8) {
+    if (lesson.id === 3) {
       const T = orbitalPeriod(r);
-      if (Math.abs(sim.params.altitude - 35786) <= 400 && Math.abs(T - 86164.09) <= 900) {
+      if (Math.abs(sim.params.altitude - GEO_ALT_KM) <= 400 && Math.abs(T - 86164.09) <= 900) {
         sim.observeTimeSec += realDtSec;
       } else {
         sim.observeTimeSec = 0;
@@ -585,55 +750,47 @@ function stepSimulation(realDtSec) {
       sim.ellip4Angle = trueAnomalyFromMean(M0 + n * simDt, orbit.e);
     }
   } else if (lesson.id === 5 || lesson.id === 6) {
-    const next = advanceKeplerState(sim.sat.pos, sim.sat.vel, simDt);
+    const next = advanceKeplerState(sim.sat.pos, sim.sat.vel, simDt, 0);
     sim.sat.pos = next.pos;
     sim.sat.vel = next.vel;
   } else if (lesson.id === 7) {
-    const omega = (2 * Math.PI) / orbitalPeriod(R_EARTH + 2200);
+    const omega = (2 * Math.PI) / orbitalPeriod(R_EARTH + sim.params.altitude);
     sim.theta += omega * simDt;
     const latDeg = Math.abs(Math.asin(Math.sin((sim.params.inclination * Math.PI) / 180) * Math.sin(sim.theta)) * (180 / Math.PI));
     sim.maxLatObserved = Math.max(sim.maxLatObserved, latDeg);
+  } else if (lesson.id === 8) {
+    const omega = (2 * Math.PI) / orbitalPeriod(R_EARTH + sim.params.altitude);
+    sim.theta += omega * simDt;
   } else if (lesson.id === 9) {
-    const isMol = sim.params.explorerMode === 'molniya';
-    if (!isMol) {
-      const omega = (2 * Math.PI) / orbitalPeriod(R_EARTH + 600);
-      sim.theta += omega * simDt;
-    } else {
-      const rp = R_EARTH + 600;
-      const ra = R_EARTH + sim.params.apogeeAlt;
-      const a = (rp + ra) / 2;
-      const e = (ra - rp) / (ra + rp);
-      const n = Math.sqrt(MU_EARTH / (a * a * a));
-      const M0 = meanAnomalyFromTrue(sim.ellip4Angle, e);
-      sim.ellip4Angle = trueAnomalyFromMean(M0 + n * simDt, e);
-    }
+    const rp = R_EARTH + 600;
+    const e = sim.params.eccentricity;
+    const ra = rp * ((1 + e) / (1 - e));
+    const a = (rp + ra) / 2;
+    const n = Math.sqrt(MU_EARTH / (a * a * a));
+    const M0 = meanAnomalyFromTrue(sim.ellip4Angle, e);
+    sim.ellip4Angle = trueAnomalyFromMean(M0 + n * simDt, e);
   } else if (lesson.id === 10 && sim.launchAnim.launched) {
     sim.launchAnim.progress = Math.min(1, sim.launchAnim.progress + realDtSec * 0.45);
   } else if (lesson.id === 11 || lesson.id === 12) {
     const omega = (2 * Math.PI) / orbitalPeriod(R_EARTH + 400);
     sim.theta += omega * simDt;
     if (lesson.id === 12) {
-      sim.params.scrubHours = (sim.earthAngle / (2 * Math.PI)) * 24 % 24;
+      sim.params.scrubHours = ((sim.earthAngle / (2 * Math.PI)) * 24) % 24;
       const scrubSlider = document.getElementById('ctrl-scrubHours');
       if (scrubSlider) {
         scrubSlider.value = sim.params.scrubHours.toFixed(1);
         syncSliderVars(scrubSlider, scrubSlider.previousElementSibling?.querySelector('.control-value'), 'hrs');
       }
     }
-  } else if (lesson.id === 13) {
-    const omega = (2 * Math.PI) / orbitalPeriod(R_EARTH + sim.params.altitude);
-    sim.theta += omega * simDt;
-  } else if (lesson.id === 14 && sim.missionAnim.launched) {
-    sim.missionAnim.progress = Math.min(1, sim.missionAnim.progress + realDtSec * 0.35);
-  } else if (lesson.id === 15) {
-    if (sim.capstone.launched) {
-      const next = advanceKeplerState(sim.capstone.sat.pos, sim.capstone.sat.vel, simDt);
-      sim.capstone.sat.pos = next.pos;
-      sim.capstone.sat.vel = next.vel;
+  } else if (lesson.moduleId === 5) {
+    if (sim.mission.launched) {
+      const next = advanceKeplerState(sim.mission.sat.pos, sim.mission.sat.vel, simDt, sim.mission.incDeg);
+      sim.mission.sat.pos = next.pos;
+      sim.mission.sat.vel = next.vel;
       const orbit = orbitFromState2D(next.pos, next.vel);
       sim.theta = orbit.omega + orbit.nu;
 
-      const brief = CAPSTONE_BRIEFS.find((b) => b.id === sim.params.briefId) || CAPSTONE_BRIEFS[0];
+      const brief = MISSION_BRIEFS[lesson.id];
       const hpOk =
         brief.mode === 'elliptical'
           ? orbit.hp >= brief.targetHpMin
@@ -643,16 +800,27 @@ function stepSimulation(realDtSec) {
           ? Number.isFinite(orbit.ha) && orbit.ha >= brief.targetHaMin
           : Number.isFinite(orbit.ha) && orbit.ha >= brief.targetAltMin && orbit.ha <= brief.targetAltMax;
       const eccOk = brief.mode === 'elliptical' ? orbit.e >= brief.minEcc && orbit.e < 1 : orbit.e <= brief.maxEcc;
-      const incOk = sim.capstone.incDeg >= brief.targetIncMin && sim.capstone.incDeg <= brief.targetIncMax;
-      const dvOk = sim.capstone.totalDv <= brief.maxTotalDv;
+      const incOk = sim.mission.incDeg >= brief.targetIncMin && sim.mission.incDeg <= brief.targetIncMax;
+      const dvOk = sim.mission.totalDv <= brief.maxTotalDv;
+      const winOk =
+        !brief.requiresWindow ||
+        planeAngleDiffDeg(sim.mission.incDeg, sim.mission.raanDeg, 51.6, brief.targetRaanDeg) <= brief.maxPlaneErrorDeg;
 
-      if (hpOk && haOk && eccOk && incOk && dvOk) {
-        sim.capstone.stableTimeSec += realDtSec;
+      if (hpOk && haOk && eccOk && incOk && dvOk && winOk) {
+        sim.mission.stableTimeSec += realDtSec;
       } else {
-        sim.capstone.stableTimeSec = 0;
+        sim.mission.stableTimeSec = 0;
       }
     } else {
       sim.theta += ((2 * Math.PI) / 5500) * simDt;
+      if (lesson.id === 17) {
+        sim.params.scrubHours = ((sim.earthAngle / (2 * Math.PI)) * 24) % 24;
+        const scrubSlider = document.getElementById('ctrl-scrubHours');
+        if (scrubSlider) {
+          scrubSlider.value = sim.params.scrubHours.toFixed(1);
+          syncSliderVars(scrubSlider, scrubSlider.previousElementSibling?.querySelector('.control-value'), 'hrs');
+        }
+      }
     }
   }
 }
@@ -665,7 +833,7 @@ function loop(now) {
 
   const lesson = getActiveLesson();
   const { ctx, w, h } = prepareCanvas(dom.canvas);
-  let scaleText = 'Scale: True 2D';
+  let scaleText = 'True 2D';
   if (lesson.viewType === 'topdown') {
     scaleText = renderTopDown(ctx, w, h, sim, lesson);
   } else if (lesson.viewType === 'sideview') {
@@ -673,6 +841,7 @@ function loop(now) {
   } else {
     scaleText = renderGlobeView(ctx, w, h, sim, lesson);
   }
+
   if (scaleText !== lastScaleText) {
     lastScaleText = scaleText;
     dom.scaleBadge.textContent = scaleText;
@@ -682,37 +851,62 @@ function loop(now) {
   window.requestAnimationFrame(loop);
 }
 
-// Event Listeners
+/* ---------------- Event Listeners ---------------- */
 dom.playPauseBtn.addEventListener('click', () => {
   sim.playing = !sim.playing;
   updatePlayPauseLabel();
 });
 
 dom.resetSimBtn.addEventListener('click', () => {
-  const prevBrief = sim.params.briefId;
   sim = createInitialSimState(progress.activeLesson);
-  if (progress.activeLesson === 15 && prevBrief) sim.params.briefId = prevBrief;
   renderWarpOptions(getActiveLesson());
   renderLessonControls();
   updatePlayPauseLabel();
-  updateReadouts();
+  updateReadouts(true);
 });
 
 dom.warpSelect.addEventListener('change', () => {
   sim.warp = Number(dom.warpSelect.value);
 });
 
-dom.toggleMathBtn.addEventListener('click', () => {
-  progress.showMath = !progress.showMath;
-  saveProgress(progress);
-  syncMathPanelVisibility();
-  updateReadouts();
+dom.openSlidesBtn.addEventListener('click', () => {
+  openIntroCarousel(getActiveLesson(), true);
 });
 
-dom.closeMathBtn.addEventListener('click', () => {
-  progress.showMath = false;
-  saveProgress(progress);
-  syncMathPanelVisibility();
+dom.introCloseBtn.addEventListener('click', closeIntroCarousel);
+dom.introSkipBtn.addEventListener('click', closeIntroCarousel);
+dom.introNextBtn.addEventListener('click', () => {
+  if (introSlideIdx >= introTotalSlides - 1) {
+    closeIntroCarousel();
+  } else {
+    scrollToSlide(introSlideIdx + 1);
+  }
+});
+
+let markerRaf = 0;
+dom.introTrack.addEventListener('scroll', () => {
+  if (introPendingIdx === null && !markerRaf) {
+    markerRaf = window.requestAnimationFrame(() => {
+      markerRaf = 0;
+      const idx = nearestSlideIndex();
+      if (idx !== introSlideIdx) {
+        introSlideIdx = idx;
+        syncCarouselButtons(idx);
+      }
+    });
+  }
+  if (!('onscrollend' in window)) {
+    window.clearTimeout(introScrollTimer);
+    introScrollTimer = window.setTimeout(handleCarouselSettle, 120);
+  }
+});
+
+if ('onscrollend' in window) {
+  dom.introTrack.addEventListener('scrollend', handleCarouselSettle);
+}
+
+dom.introDialog.addEventListener('close', () => {
+  markIntroViewed(getActiveLesson().id);
 });
 
 dom.completeBtn.addEventListener('click', () => {
@@ -722,22 +916,19 @@ dom.completeBtn.addEventListener('click', () => {
     progress.completedLessons.push(lesson.id);
     progress.completedLessons.sort((a, b) => a - b);
   }
-  if (lesson.id === 15 && sim.params.briefId && !progress.capstoneCompletedBriefs.includes(sim.params.briefId)) {
-    progress.capstoneCompletedBriefs.push(sim.params.briefId);
-  }
   if (lesson.id < LESSONS.length) {
     progress.activeLesson = lesson.id + 1;
     saveProgress(progress);
     sim = createInitialSimState(progress.activeLesson);
-    loadLessonUI();
+    loadLessonUI(true);
   } else {
     saveProgress(progress);
     renderSidebar();
-    updateReadouts();
+    updateReadouts(true);
   }
 });
 
-// Reset Progress native modal + light-dismiss fallback
+// Reset Progress modal + light-dismiss fallback
 dom.openResetBtn.addEventListener('click', () => {
   dom.resetDialog.showModal();
 });
@@ -746,25 +937,29 @@ dom.resetDialog.addEventListener('close', () => {
   if (dom.resetDialog.returnValue === 'confirm') {
     progress = clearProgress();
     sim = createInitialSimState(1);
-    loadLessonUI();
+    loadLessonUI(true);
   }
   dom.resetDialog.returnValue = '';
 });
 
-if (!('closedBy' in HTMLDialogElement.prototype)) {
+function installLightDismissFallback(dialogEl) {
+  if ('closedBy' in HTMLDialogElement.prototype) return;
   let pressedOutside = false;
   const isOutside = (e) => {
-    const r = dom.resetDialog.getBoundingClientRect();
+    const r = dialogEl.getBoundingClientRect();
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   };
-  dom.resetDialog.addEventListener('pointerdown', (e) => {
+  dialogEl.addEventListener('pointerdown', (e) => {
     pressedOutside = isOutside(e);
   });
-  dom.resetDialog.addEventListener('pointerup', (e) => {
-    if (pressedOutside && isOutside(e)) dom.resetDialog.close('');
+  dialogEl.addEventListener('pointerup', (e) => {
+    if (pressedOutside && isOutside(e)) dialogEl.close('');
   });
 }
 
+installLightDismissFallback(dom.resetDialog);
+installLightDismissFallback(dom.introDialog);
+
 // Initialize
-loadLessonUI();
+loadLessonUI(true);
 window.requestAnimationFrame(loop);

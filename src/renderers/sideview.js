@@ -1,6 +1,5 @@
-import { R_EARTH, VAN_ALLEN_BELTS } from '../constants.js';
+import { R_EARTH } from '../constants.js';
 import {
-  coverageFootprint,
   j2NodalDriftDegPerDay,
   molniyaNorthernDwellPct,
   stateFromElements2D,
@@ -13,29 +12,32 @@ import {
   formatScaleText,
 } from './common.js';
 
+const DEG2RAD = Math.PI / 180;
+
 export function renderSideView(ctx, w, h, sim, lesson) {
   drawStarfield(ctx, w, h);
 
   if (lesson.id === 7) {
     return renderLesson7(ctx, w, h, sim);
   }
-  if (lesson.id === 9) {
-    return renderLesson9(ctx, w, h, sim);
+  if (lesson.id === 8) {
+    return renderLesson8(ctx, w, h, sim);
   }
-  return renderLesson13(ctx, w, h, sim);
+  return renderLesson9(ctx, w, h, sim);
 }
 
 function renderLesson7(ctx, w, h, sim) {
   const cx = w * 0.5;
   const cy = h * 0.52;
-  const rOrbitKm = R_EARTH + 2200;
-  const kmPerPx = (rOrbitKm * 1.38) / (Math.min(w, h) * 0.45);
+  const rOrbitKm = R_EARTH + sim.params.altitude;
+  // Keep Earth comfortably sized (≥ ~48px radius even at 25,000 km)
+  const viewKm = Math.max(13000, R_EARTH + sim.params.altitude * 1.15);
+  const kmPerPx = viewKm / (Math.min(w, h) * 0.44);
   const earthPx = R_EARTH / kmPerPx;
   const orbitPx = rOrbitKm / kmPerPx;
-  const incRad = (sim.params.inclination * Math.PI) / 180;
+  const incRad = sim.params.inclination * DEG2RAD;
   const maxLatRad = Math.min(incRad, Math.PI - incRad);
 
-  // Swept latitude band shading on Earth
   if (sim.params.showLatBand && maxLatRad > 0.01) {
     ctx.save();
     ctx.fillStyle = 'rgba(34, 197, 94, 0.22)';
@@ -50,273 +52,220 @@ function renderLesson7(ctx, w, h, sim) {
 
   drawEarthDisc(ctx, cx, cy, earthPx, sim.earthAngle, true);
 
-  // North-South spin axis
   ctx.save();
-  ctx.strokeStyle = 'rgba(203, 213, 225, 0.5)';
+  ctx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
   ctx.setLineDash([4, 4]);
   ctx.beginPath();
-  ctx.moveTo(cx, cy - earthPx * 1.38);
-  ctx.lineTo(cx, cy + earthPx * 1.38);
+  ctx.moveTo(cx, cy - earthPx * 1.45);
+  ctx.lineTo(cx, cy + earthPx * 1.45);
   ctx.stroke();
 
-  // Horizontal Equator reference plane
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.65)';
   ctx.setLineDash([6, 5]);
   ctx.beginPath();
-  ctx.moveTo(cx - orbitPx * 1.15, cy);
-  ctx.lineTo(cx + orbitPx * 1.15, cy);
+  ctx.moveTo(cx - Math.max(orbitPx, earthPx * 1.6) * 1.08, cy);
+  ctx.lineTo(cx + Math.max(orbitPx, earthPx * 1.6) * 1.08, cy);
   ctx.stroke();
   ctx.restore();
 
-  drawCanvasLabel(ctx, 'N Pole (+90°)', cx + 6, cy - earthPx * 1.32, '#cbd5e1');
-  drawCanvasLabel(ctx, 'S Pole (-90°)', cx + 6, cy + earthPx * 1.34, '#cbd5e1');
-  drawCanvasLabel(ctx, 'Equatorial Plane (0°)', cx + orbitPx * 0.68, cy - 8, '#94a3b8');
+  drawCanvasLabel(ctx, 'N Pole (+90°)', cx + 6, cy - earthPx * 1.38, '#cbd5e1');
+  drawCanvasLabel(ctx, 'S Pole (-90°)', cx + 6, cy + earthPx * 1.42, '#cbd5e1');
 
-  // Inclination angle arc
   if (sim.params.inclination > 2) {
     ctx.save();
     ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(cx, cy, earthPx * 1.25, 0, -incRad, true);
+    ctx.arc(cx, cy, earthPx * 1.24, 0, -incRad, true);
     ctx.stroke();
     ctx.restore();
     drawCanvasLabel(
       ctx,
       `i = ${sim.params.inclination.toFixed(0)}°`,
-      cx + earthPx * 1.3,
+      cx + earthPx * 1.28,
       cy - earthPx * 0.35,
       '#fde68a'
     );
   }
 
-  // Tilted orbital plane line + slight perspective ellipse
+  // Tilted 3D perspective orbital ring
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(-incRad);
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 2.4;
   ctx.beginPath();
-  ctx.ellipse(0, 0, orbitPx, orbitPx * 0.16, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, orbitPx, orbitPx * 0.18, 0, 0, Math.PI * 2);
   ctx.stroke();
-
   const sx = Math.cos(sim.theta) * orbitPx;
-  const sy = Math.sin(sim.theta) * orbitPx * 0.16;
+  const sy = Math.sin(sim.theta) * orbitPx * 0.18;
   ctx.restore();
 
-  // Convert local rotated point back to screen coords for crisp marker
   const cosI = Math.cos(-incRad);
   const sinI = Math.sin(-incRad);
-  const satX = cx + (sx * cosI - sy * sinI);
-  const satY = cy + (sx * sinI + sy * cosI);
-  drawSatelliteMarker(ctx, satX, satY);
+  drawSatelliteMarker(ctx, cx + sx * cosI - sy * sinI, cy + sx * sinI + sy * cosI);
 
   return formatScaleText(kmPerPx);
 }
 
-function renderLesson9(ctx, w, h, sim) {
-  const isMol = sim.params.explorerMode === 'molniya';
-  const cx = w * 0.48;
-  const cy = isMol ? h * 0.72 : h * 0.52;
-
-  if (!isMol) {
-    // SSO Mode: Show sunlight rays + slightly retrograde 97.8° plane tracking Sun
-    const kmPerPx = 11000 / (Math.min(w, h) * 0.42);
-    const earthPx = R_EARTH / kmPerPx;
-    const orbitPx = (R_EARTH + 600) / kmPerPx;
-
-    // Sun arrows from left
-    for (let k = -2; k <= 2; k += 1) {
-      const y = cy + k * 34;
-      ctx.save();
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(42, y);
-      ctx.lineTo(cx - earthPx * 1.35, y);
-      ctx.stroke();
-      ctx.restore();
-    }
-    drawCanvasLabel(ctx, 'Sunlight →', 44, cy - 86, '#fde68a');
-
-    drawEarthDisc(ctx, cx, cy, earthPx, sim.earthAngle, true);
-
-    // Night shadow right half
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, earthPx, -Math.PI / 2, Math.PI / 2);
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.5)';
-    ctx.fill();
-    ctx.restore();
-
-    const incRad = (sim.params.inclination * Math.PI) / 180;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-incRad);
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, orbitPx, orbitPx * 0.24, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    const sx = Math.cos(sim.theta) * orbitPx;
-    const sy = Math.sin(sim.theta) * orbitPx * 0.24;
-    ctx.restore();
-
-    const cosI = Math.cos(-incRad);
-    const sinI = Math.sin(-incRad);
-    drawSatelliteMarker(ctx, cx + sx * cosI - sy * sinI, cy + sx * sinI + sy * cosI, 'SSO');
-    const drift = j2NodalDriftDegPerDay(600, 0, sim.params.inclination);
-    drawCanvasLabel(
-      ctx,
-      `Nodal Drift: ${drift >= 0 ? '+' : ''}${drift.toFixed(2)}°/day (Target: +0.99°/day)`,
-      cx,
-      cy + earthPx * 1.55,
-      Math.abs(drift - 0.986) < 0.15 ? '#86efac' : '#fde68a',
-      'center'
-    );
-    return formatScaleText(kmPerPx);
-  }
-
-  // Molniya Mode: Perigee 600 km south, Apogee stretched northward at inclination i
-  const hp = 600;
-  const ha = sim.params.apogeeAlt;
-  const rp = R_EARTH + hp;
-  const ra = R_EARTH + ha;
-  const a = (rp + ra) / 2;
-  const e = (ra - rp) / (ra + rp);
-  const kmPerPx = Math.max(22000, ra * 1.25) / (h * 0.65);
+function renderLesson8(ctx, w, h, sim) {
+  const cx = w * 0.52;
+  const cy = h * 0.52;
+  const kmPerPx = 10800 / (Math.min(w, h) * 0.42);
   const earthPx = R_EARTH / kmPerPx;
+  const orbitPx = (R_EARTH + sim.params.altitude) / kmPerPx;
+
+  // Sunlight arrows from the left
+  for (let k = -2; k <= 2; k += 1) {
+    const y = cy + k * 34;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(46, y);
+    ctx.lineTo(cx - earthPx * 1.35, y);
+    ctx.stroke();
+    ctx.restore();
+  }
+  drawCanvasLabel(ctx, 'Sunlight →', 48, cy - 86, '#fde68a');
 
   drawEarthDisc(ctx, cx, cy, earthPx, sim.earthAngle, true);
 
-  // Northern hemisphere > 45° N highlight zone
+  // Night shadow right hemisphere
   ctx.save();
-  ctx.strokeStyle = 'rgba(34, 197, 94, 0.35)';
-  ctx.setLineDash([4, 4]);
   ctx.beginPath();
-  ctx.moveTo(cx - 220, cy - earthPx * Math.sin((45 * Math.PI) / 180));
-  ctx.lineTo(cx + 220, cy - earthPx * Math.sin((45 * Math.PI) / 180));
+  ctx.arc(cx, cy, earthPx, -Math.PI / 2, Math.PI / 2);
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.5)';
+  ctx.fill();
+  ctx.restore();
+
+  // Equator & N/S axis
+  ctx.save();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(cx - orbitPx * 1.25, cy);
+  ctx.lineTo(cx + orbitPx * 1.25, cy);
   ctx.stroke();
   ctx.restore();
-  drawCanvasLabel(ctx, 'Arctic Dwell Zone (>45° N)', cx + earthPx + 14, cy - earthPx * 0.72, '#86efac');
 
-  // Tilt apogee upward by inclination i (90° = straight up over pole, 63.4° = tilted)
-  const incRad = (sim.params.inclination * Math.PI) / 180;
-  const omegaScreen = incRad; // +90° points up in canvas coords
-
+  const incRad = sim.params.inclination * DEG2RAD;
   ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-incRad);
   ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 2.4;
   ctx.beginPath();
-  for (let k = 0; k <= 180; k += 1) {
-    const nu = (k / 180) * 2 * Math.PI;
-    const st = stateFromElements2D(a, e, omegaScreen - Math.PI, nu);
-    const sx = cx + st.pos[0] / kmPerPx;
-    const sy = cy - st.pos[1] / kmPerPx;
-    if (k === 0) ctx.moveTo(sx, sy);
-    else ctx.lineTo(sx, sy);
-  }
-  ctx.closePath();
+  ctx.ellipse(0, 0, orbitPx, orbitPx * 0.24, 0, 0, Math.PI * 2);
   ctx.stroke();
+  const sx = Math.cos(sim.theta) * orbitPx;
+  const sy = Math.sin(sim.theta) * orbitPx * 0.24;
   ctx.restore();
 
-  const satSt = stateFromElements2D(a, e, omegaScreen - Math.PI, sim.ellip4Angle);
-  drawSatelliteMarker(ctx, cx + satSt.pos[0] / kmPerPx, cy - satSt.pos[1] / kmPerPx, 'Molniya');
+  const cosI = Math.cos(-incRad);
+  const sinI = Math.sin(-incRad);
+  drawSatelliteMarker(ctx, cx + sx * cosI - sy * sinI, cy + sx * sinI + sy * cosI, 'SSO');
 
-  const dwell = molniyaNorthernDwellPct(hp, ha, sim.params.inclination, 45, 270);
+  const drift = j2NodalDriftDegPerDay(sim.params.altitude, 0, sim.params.inclination);
   drawCanvasLabel(
     ctx,
-    `Northern Dwell (>45° N): ${dwell.toFixed(1)}% of orbit`,
+    `J₂ Nodal Drift: ${drift >= 0 ? '+' : ''}${drift.toFixed(2)}°/day (Target: +0.99°/day)`,
     cx,
-    34,
-    dwell >= 65 ? '#86efac' : '#fde68a',
+    cy + earthPx * 1.56,
+    Math.abs(drift - 0.9856) <= 0.05 ? '#86efac' : '#fde68a',
     'center'
   );
   return formatScaleText(kmPerPx);
 }
 
-function renderLesson13(ctx, w, h, sim) {
-  const cx = w * 0.34;
-  const cy = h * 0.52;
-  const alt = sim.params.altitude;
-  const ecc = sim.params.eccentricity;
-  const inc = sim.params.inclination;
-  const rp = R_EARTH + alt * (1 - ecc);
-  const ra = R_EARTH + alt * (1 + ecc * 1.4);
-  const maxViewKm = Math.max(30000, ra * 1.25);
-  const kmPerPx = maxViewKm / (Math.min(w * 0.58, h) * 0.45);
-  const earthPx = R_EARTH / kmPerPx;
+/**
+ * Lesson 9: Molniya Orbit rendered in Lesson 7's tilted 3D-side ring style with real eccentricity!
+ */
+function renderLesson9(ctx, w, h, sim) {
+  const hp = 600;
+  const e = sim.params.eccentricity;
+  const rp = R_EARTH + hp;
+  const ra = rp * ((1 + e) / (1 - e));
+  const ha = ra - R_EARTH;
+  const a = (rp + ra) / 2;
 
-  // Draw Van Allen radiation belts
-  for (const belt of VAN_ALLEN_BELTS) {
-    const rIn = (R_EARTH + belt.minAltKm) / kmPerPx;
-    const rOut = (R_EARTH + belt.maxAltKm) / kmPerPx;
-    ctx.save();
-    ctx.strokeStyle = belt.color;
-    ctx.lineWidth = Math.max(2, rOut - rIn);
-    ctx.beginPath();
-    ctx.arc(cx, cy, (rIn + rOut) / 2, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
+  // Dynamic center shift so high apogees fit cleanly while Earth stays large
+  const cx = w * 0.5;
+  const cy = h * (0.52 + e * 0.28);
+  const topSpaceKm = ra * Math.sin(Math.max(0.25, sim.params.inclination * DEG2RAD)) + 3000;
+  const maxSpanKm = Math.max(13000, topSpaceKm);
+  const kmPerPx = maxSpanKm / Math.max(140, cy - 52);
+  const earthPx = Math.max(32, R_EARTH / kmPerPx);
 
   drawEarthDisc(ctx, cx, cy, earthPx, sim.earthAngle, true);
 
-  // Orbit ellipse tilted by inclination
-  const a = (rp + ra) / 2;
-  const eReal = (ra - rp) / (ra + rp);
-  const incRad = (inc * Math.PI) / 180;
+  // Equatorial reference & North-South spin axis
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(-incRad);
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+  ctx.setLineDash([5, 4]);
   ctx.beginPath();
-  ctx.ellipse(-((ra - rp) / 2) / kmPerPx, 0, a / kmPerPx, (a * Math.sqrt(1 - eReal * eReal) * 0.25) / kmPerPx, 0, 0, Math.PI * 2);
+  ctx.moveTo(cx - earthPx * 2.1, cy);
+  ctx.lineTo(cx + earthPx * 2.1, cy);
+  ctx.moveTo(cx, cy - earthPx * 1.45);
+  ctx.lineTo(cx, cy + earthPx * 1.45);
   ctx.stroke();
-  const satX = Math.cos(sim.theta) * (a / kmPerPx) - ((ra - rp) / 2) / kmPerPx;
-  const satY = Math.sin(sim.theta) * ((a * Math.sqrt(1 - eReal * eReal) * 0.25) / kmPerPx);
+
+  // Arctic >45° N latitude band on Earth
+  ctx.strokeStyle = 'rgba(34, 197, 94, 0.65)';
+  const y45 = cy - Math.sin(45 * DEG2RAD) * earthPx;
+  ctx.beginPath();
+  ctx.moveTo(cx - earthPx * 1.3, y45);
+  ctx.lineTo(cx + earthPx * 1.3, y45);
+  ctx.stroke();
   ctx.restore();
+  drawCanvasLabel(ctx, 'Arctic >45° N', cx + earthPx * 1.35, y45 + 4, '#86efac');
 
-  const cosI = Math.cos(-incRad);
-  const sinI = Math.sin(-incRad);
-  drawSatelliteMarker(ctx, cx + satX * cosI - satY * sinI, cy + satX * sinI + satY * cosI);
-  drawCanvasLabel(ctx, 'Van Allen Belts (Hazard)', cx, cy + (R_EARTH + 25000) / kmPerPx + 14, '#fca5a5', 'center');
+  // Project eccentric Molniya ellipse in L7's tilted 3D-side style
+  const incRad = sim.params.inclination * DEG2RAD;
+  const yawRad = 18 * DEG2RAD; // subtle depth tilt matching L7's 3D ellipse perspective
+  const projectMolniyaPoint = (nuRad) => {
+    const p = a * (1 - e * e);
+    const r = p / (1 + e * Math.cos(nuRad));
+    // argPerigee = 270 deg => u = nu - PI/2; at apogee (nu=PI), u = +PI/2 (Northern peak)
+    const u = nuRad - Math.PI / 2;
+    const xOrb = r * Math.cos(u);
+    const yOrb = r * Math.sin(u);
+    const x3 = xOrb;
+    const y3 = yOrb * Math.sin(incRad);
+    const z3 = -yOrb * Math.cos(incRad);
 
-  // Right-side Live Mission Scorecard Panel
-  const panelX = w * 0.65;
-  const panelW = Math.min(280, w * 0.31);
-  const panelY = 74;
-  const cov = coverageFootprint(alt);
-  const resScore = Math.max(5, Math.min(100, Math.round(100 * Math.exp(-(alt - 400) / 3500))));
-  const latScore = Math.max(5, Math.min(100, Math.round(100 - cov.roundTripLatencyMs / 2.6)));
-  const globalCov = Math.round((Math.min(inc, 180 - inc) / 90) * 100);
-  const ssoScore = Math.max(10, Math.round(100 - Math.abs(inc - 98) * 3.5 - ecc * 80));
+    const sx = cx + (x3 * Math.cos(yawRad) + z3 * Math.sin(yawRad)) / kmPerPx;
+    const sy = cy - y3 / kmPerPx;
+    const depth = -x3 * Math.sin(yawRad) + z3 * Math.cos(yawRad);
+    return { sx, sy, depth };
+  };
 
   ctx.save();
-  ctx.fillStyle = 'rgba(13, 19, 36, 0.88)';
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
-  ctx.fillRect(panelX, panelY, panelW, 192);
-  ctx.strokeRect(panelX, panelY, panelW, 192);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  for (let k = 0; k <= 180; k += 1) {
+    const nu = (k / 180) * 2 * Math.PI;
+    const pt = projectMolniyaPoint(nu);
+    if (k === 0) ctx.moveTo(pt.sx, pt.sy);
+    else ctx.lineTo(pt.sx, pt.sy);
+  }
+  ctx.closePath();
+  ctx.stroke();
   ctx.restore();
 
-  drawCanvasLabel(ctx, 'MISSION SCORECARD', panelX + 12, panelY + 20, '#38bdf8');
-  const bars = [
-    ['Optical Resolution', resScore, '#38bdf8'],
-    ['Low Signal Latency', latScore, '#a78bfa'],
-    ['Polar Lat Coverage', globalCov, '#fbbf24'],
-    ['Sun-Sync Lighting', ssoScore, '#22c55e'],
-  ];
-  bars.forEach(([label, val, color], idx) => {
-    const by = panelY + 42 + idx * 36;
-    drawCanvasLabel(ctx, `${label}: ${val}%`, panelX + 12, by, '#cbd5e1');
-    ctx.save();
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
-    ctx.fillRect(panelX + 12, by + 6, panelW - 24, 8);
-    ctx.fillStyle = color;
-    ctx.fillRect(panelX + 12, by + 6, ((panelW - 24) * val) / 100, 8);
-    ctx.restore();
-  });
+  const satPt = projectMolniyaPoint(sim.ellip4Angle);
+  drawSatelliteMarker(ctx, satPt.sx, satPt.sy, 'Molniya');
+
+  const dwell = molniyaNorthernDwellPct(hp, ha, sim.params.inclination, 45, 270);
+  drawCanvasLabel(
+    ctx,
+    `Northern Dwell (>45° N): ${dwell.toFixed(1)}% · i = ${sim.params.inclination.toFixed(1)}°`,
+    cx,
+    cy + earthPx * 1.65,
+    dwell >= 65 && Math.abs(sim.params.inclination - 63.4) <= 2.5 ? '#86efac' : '#fde68a',
+    'center'
+  );
 
   return formatScaleText(kmPerPx);
 }

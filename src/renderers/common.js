@@ -1,5 +1,21 @@
 import { R_EARTH } from '../constants.js';
 
+const DEG2RAD = Math.PI / 180;
+
+// Low-poly Northern Hemisphere landmass polygons [lonDeg, latDeg] for Top-Down view
+const NORTH_HEM_POLYGONS = [
+  // North America + Central America + Alaska
+  [[-166, 65], [-156, 71], [-125, 70], [-95, 72], [-78, 62], [-64, 52], [-56, 48], [-70, 42], [-80, 26], [-90, 21], [-97, 20], [-106, 22], [-115, 31], [-124, 41], [-134, 57], [-150, 60]],
+  // Greenland
+  [[-55, 68], [-44, 82], [-20, 81], [-22, 70], [-42, 60], [-52, 64]],
+  // Europe + Scandinavia + Eurasia Arctic + East Asia
+  [[-9, 37], [-6, 43], [2, 51], [8, 56], [5, 61], [20, 70], [42, 68], [72, 73], [105, 76], [142, 72], [176, 66], [160, 56], [140, 46], [128, 36], [120, 24], [106, 12], [96, 16], [80, 10], [66, 24], [52, 26], [35, 32], [24, 36], [14, 40], [3, 42]],
+  // UK
+  [[-6, 51], [-5, 58], [-2, 58], [1, 52]],
+  // Northern Africa (down near equator)
+  [[-16, 16], [-6, 35], [11, 37], [32, 31], [43, 12], [50, 11], [40, 2], [10, 4], [-10, 5]],
+];
+
 export function prepareCanvas(canvas) {
   const rect = canvas.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -16,7 +32,6 @@ export function prepareCanvas(canvas) {
 }
 
 export function drawStarfield(ctx, w, h) {
-  // Deterministic lightweight starfield using prime hashes
   ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
   for (let i = 0; i < 65; i += 1) {
     const x = ((i * 7919 + 104729) % 1000) * 0.001 * w;
@@ -28,9 +43,12 @@ export function drawStarfield(ctx, w, h) {
   }
 }
 
+/**
+ * Draw Earth disc.
+ * Top-down view (showAxis = false): looks down at the North Pole where Earth rotates COUNTER-CLOCKWISE (-sin on Canvas).
+ */
 export function drawEarthDisc(ctx, cx, cy, pxRadius, earthAngleRad = 0, showAxis = false) {
   if (pxRadius < 4) return;
-  // Subtle atmosphere halo
   const halo = ctx.createRadialGradient(cx, cy, pxRadius * 0.92, cx, cy, pxRadius * 1.18);
   halo.addColorStop(0, 'rgba(56, 189, 248, 0.38)');
   halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
@@ -39,7 +57,6 @@ export function drawEarthDisc(ctx, cx, cy, pxRadius, earthAngleRad = 0, showAxis
   ctx.arc(cx, cy, pxRadius * 1.18, 0, Math.PI * 2);
   ctx.fill();
 
-  // Ocean sphere
   const ocean = ctx.createRadialGradient(
     cx - pxRadius * 0.3,
     cy - pxRadius * 0.3,
@@ -56,42 +73,58 @@ export function drawEarthDisc(ctx, cx, cy, pxRadius, earthAngleRad = 0, showAxis
   ctx.arc(cx, cy, pxRadius, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle rotating meridian / land patches in top-down view
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, pxRadius, 0, Math.PI * 2);
   ctx.clip();
 
   if (!showAxis) {
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-    ctx.lineWidth = 1;
+    // Rotating CCW meridians & Arctic circles (Canvas -sin = CCW!)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+    ctx.lineWidth = 0.9;
     for (let k = 0; k < 4; k += 1) {
       const ang = earthAngleRad + (k * Math.PI) / 4;
       ctx.beginPath();
-      ctx.moveTo(cx - Math.cos(ang) * pxRadius, cy - Math.sin(ang) * pxRadius);
-      ctx.lineTo(cx + Math.cos(ang) * pxRadius, cy + Math.sin(ang) * pxRadius);
+      ctx.moveTo(cx - Math.cos(ang) * pxRadius, cy + Math.sin(ang) * pxRadius);
+      ctx.lineTo(cx + Math.cos(ang) * pxRadius, cy - Math.sin(ang) * pxRadius);
       ctx.stroke();
     }
-    // Simple green continent accents rotating with Earth
-    ctx.fillStyle = 'rgba(74, 222, 128, 0.26)';
-    const patches = [
-      [0.35, 0.3, 0.24],
-      [2.1, 0.45, 0.22],
-      [3.8, 0.28, 0.2],
-      [5.2, 0.55, 0.18],
-    ];
-    for (const [a, d, sz] of patches) {
-      const ang = a + earthAngleRad;
+    for (const lat of [30, 60]) {
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(ang) * pxRadius * d, cy + Math.sin(ang) * pxRadius * d, pxRadius * sz, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(cx, cy, Math.cos(lat * DEG2RAD) * pxRadius, 0, Math.PI * 2);
+      ctx.stroke();
     }
+
+    // Low-poly Northern Hemisphere landmass outlines rotating CCW
+    ctx.fillStyle = 'rgba(74, 222, 128, 0.3)';
+    ctx.strokeStyle = 'rgba(134, 239, 172, 0.55)';
+    ctx.lineWidth = 1;
+    for (const poly of NORTH_HEM_POLYGONS) {
+      ctx.beginPath();
+      poly.forEach(([lonDeg, latDeg], idx) => {
+        const r = Math.cos(Math.max(0, latDeg) * DEG2RAD) * pxRadius;
+        const ang = lonDeg * DEG2RAD + earthAngleRad;
+        const px = cx + Math.cos(ang) * r;
+        const py = cy - Math.sin(ang) * r;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // North Pole ice cap highlight
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.35)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, pxRadius * 0.08, 0, Math.PI * 2);
+    ctx.fill();
   } else {
-    // Side-view latitude lines
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    // Side-view latitude lines + spinning Northern/Equatorial landmass silhouettes
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
     ctx.lineWidth = 1;
     for (const lat of [-60, -30, 0, 30, 60]) {
-      const rad = (lat * Math.PI) / 180;
+      const rad = lat * DEG2RAD;
       const y = cy - Math.sin(rad) * pxRadius;
       const halfW = Math.cos(rad) * pxRadius;
       ctx.beginPath();
@@ -99,10 +132,34 @@ export function drawEarthDisc(ctx, cx, cy, pxRadius, earthAngleRad = 0, showAxis
       ctx.lineTo(cx + halfW, y);
       ctx.stroke();
     }
+
+    const rotDeg = (earthAngleRad * 180) / Math.PI;
+    ctx.fillStyle = 'rgba(74, 222, 128, 0.26)';
+    for (const poly of NORTH_HEM_POLYGONS) {
+      let visiblePts = 0;
+      const pts = poly.map(([lonDeg, latDeg]) => {
+        const lon = (lonDeg + rotDeg) * DEG2RAD;
+        const lat = latDeg * DEG2RAD;
+        const z = Math.cos(lat) * Math.cos(lon);
+        if (z > -0.1) visiblePts += 1;
+        return [
+          cx + Math.cos(lat) * Math.sin(lon) * pxRadius,
+          cy - Math.sin(lat) * pxRadius,
+        ];
+      });
+      if (visiblePts >= 2) {
+        ctx.beginPath();
+        pts.forEach(([px, py], idx) => {
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
   }
   ctx.restore();
 
-  // Crisp edge ring
   ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
   ctx.lineWidth = 1.25;
   ctx.beginPath();
@@ -136,9 +193,9 @@ export function drawArrow(ctx, x1, y1, x2, y2, color = '#fb923c', lineWidth = 2)
   ctx.restore();
 }
 
-export function drawSatelliteMarker(ctx, x, y, label = '') {
+export function drawSatelliteMarker(ctx, x, y, label = '', color = '#38bdf8') {
   ctx.save();
-  ctx.fillStyle = '#38bdf8';
+  ctx.fillStyle = color;
   ctx.strokeStyle = '#f8fafc';
   ctx.lineWidth = 1.6;
   ctx.beginPath();

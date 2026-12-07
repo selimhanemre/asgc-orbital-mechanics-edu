@@ -1,16 +1,15 @@
-import { CAPSTONE_BRIEFS, R_EARTH } from './constants.js';
+import { MISSION_BRIEFS, R_EARTH, T_SIDEREAL } from './constants.js';
 import {
   computeEquatorialLaunchOutcome,
-  computeMissionBudget,
-  launchInclinationDeg,
-  launchSpinAssist,
+  j2NodalDriftDegPerDay,
   molniyaNorthernDwellPct,
   orbitFromState2D,
   orbitalPeriod,
+  planeAngleDiffDeg,
 } from './physics.js';
 
 /**
- * Evaluate simulation pass criteria for a given lesson (1..15).
+ * Evaluate simulation pass criteria for a given lesson (1..17).
  * Returns { passed: boolean, statusText: string, detailText: string }
  */
 export function evaluateChallenge(lessonId, sim) {
@@ -23,21 +22,21 @@ export function evaluateChallenge(lessonId, sim) {
         return {
           passed: false,
           statusText: 'Goal: Complete 1 full bound orbit',
-          detailText: 'Adjust Launch Speed and click Fire Probe.',
+          detailText: 'Set Launch Speed and click Fire Probe.',
         };
       }
       if (c.impacted) {
         return {
           passed: false,
           statusText: 'Probe impacted Earth — increase Launch Speed',
-          detailText: `Min altitude fell below 0 km (need ≥ 6.45 km/s at 2,000 km tower).`,
+          detailText: 'Speed < 6.41 km/s at 2,000 km drops into Earth.',
         };
       }
       if (c.escaped) {
         return {
           passed: false,
           statusText: 'Probe escaped Earth — lower Launch Speed',
-          detailText: `Speed ≥ 9.76 km/s escapes Earth gravity.`,
+          detailText: 'Speed ≥ 9.75 km/s escapes Earth’s gravity.',
         };
       }
       const orbit = orbitFromState2D(c.pos, c.vel);
@@ -55,22 +54,6 @@ export function evaluateChallenge(lessonId, sim) {
 
     case 2: {
       const r = R_EARTH + p.altitude;
-      const v = Math.sqrt(398600.4418 / r);
-      const inBand = Math.abs(v - 4.5) <= 0.1;
-      const passed = inBand && sim.observeTimeSec >= 2.0;
-      return {
-        passed,
-        statusText: passed
-          ? 'Challenge Complete ✓ Circular speed matched at 4.50 km/s!'
-          : inBand
-            ? `In target speed band (${v.toFixed(2)} km/s) — observing (${sim.observeTimeSec.toFixed(1)}/2.0s)`
-            : `Goal: Match circular speed 4.50 ± 0.10 km/s (now ${v.toFixed(2)} km/s)`,
-        detailText: `Altitude ${Math.round(p.altitude).toLocaleString()} km`,
-      };
-    }
-
-    case 3: {
-      const r = R_EARTH + p.altitude;
       const T = orbitalPeriod(r);
       const hours = T / 3600;
       const inBand = Math.abs(hours - 12.0) <= 0.25;
@@ -79,18 +62,34 @@ export function evaluateChallenge(lessonId, sim) {
       return {
         passed,
         statusText: passed
-          ? 'Challenge Complete ✓ 12.0-hour MEO period verified!'
+          ? 'Challenge Complete ✓ 12.0-hour MEO orbit matched!'
           : inBand
-            ? `Period ${hours.toFixed(2)} h matched — watch half an orbit (${Math.min(100, Math.round((sim.angleSwept / Math.PI) * 100))}%)`
-            : `Goal: Set Orbital Period to 12.00 ± 0.25 h (now ${hours.toFixed(2)} h)`,
-        detailText: `Try warping faster if waiting on the orbit sweep.`,
+            ? `Period ${hours.toFixed(2)} h matched — observe half an orbit (${Math.min(100, Math.round((sim.angleSwept / Math.PI) * 100))}%)`
+            : `Goal: Match Orbital Period 12.00 ± 0.25 h (now ${hours.toFixed(2)} h)`,
+        detailText: 'Watch how orbit diameter, speed, and period change together.',
+      };
+    }
+
+    case 3: {
+      const r = R_EARTH + p.altitude;
+      const T = orbitalPeriod(r);
+      const altOk = Math.abs(p.altitude - 35786) <= 400;
+      const periodOk = Math.abs(T - T_SIDEREAL) <= 900;
+      const passed = altOk && periodOk && sim.observeTimeSec >= 3.0;
+      return {
+        passed,
+        statusText: passed
+          ? 'Challenge Complete ✓ Locked onto Geostationary Orbit!'
+          : altOk && periodOk
+            ? `GEO altitude matched — verifying Earth spin lock (${sim.observeTimeSec.toFixed(1)}/3.0s)`
+            : `Goal: Match GEO (35,786 ± 400 km, 23h 56m) — now ${Math.round(p.altitude).toLocaleString()} km`,
+        detailText: 'Use 3600× warp to confirm the satellite hovers fixed over the red Ground Pin.',
       };
     }
 
     case 4: {
       const rp = R_EARTH + 400;
-      const vp = p.perigeeSpeed;
-      const orbit = orbitFromState2D([rp, 0], [0, vp]);
+      const orbit = orbitFromState2D([rp, 0], [0, p.perigeeSpeed]);
       const valid =
         Number.isFinite(orbit.ha) &&
         orbit.hp >= 200 &&
@@ -116,7 +115,7 @@ export function evaluateChallenge(lessonId, sim) {
         statusText: passed
           ? 'Challenge Complete ✓ Orbit circularized at 8,000 km!'
           : `Goal: Circularize at 8,000 ± 300 km (e ≤ 0.025). Now ${Math.round(orbit.hp).toLocaleString()} × ${Number.isFinite(orbit.ha) ? Math.round(orbit.ha).toLocaleString() : '∞'} km (e=${orbit.e.toFixed(3)})`,
-        detailText: 'Tip: Warp to Apogee and fire a positive prograde burn.',
+        detailText: 'Tip: Click Warp to Next Apsis (Apogee) and fire a positive prograde burn.',
       };
     }
 
@@ -130,7 +129,7 @@ export function evaluateChallenge(lessonId, sim) {
       return {
         passed,
         statusText: passed
-          ? 'Challenge Complete ✓ Hohmann transfer to GEO within Δv budget!'
+          ? 'Challenge Complete ✓ Hohmann transfer to GEO complete!'
           : !budgetOk
             ? 'Out of Δv budget — click Reset to retry efficiently'
             : `Goal: Circular GEO (35,786 ± 600 km, e ≤ 0.03). Now ${Math.round(orbit.hp).toLocaleString()} × ${Number.isFinite(orbit.ha) ? Math.round(orbit.ha).toLocaleString() : '∞'} km`,
@@ -139,52 +138,50 @@ export function evaluateChallenge(lessonId, sim) {
     }
 
     case 7: {
-      const incOk = Math.abs(p.inclination - 90) <= 2.0;
-      const polePass = sim.maxLatObserved >= 88.0;
-      const passed = incOk && polePass;
+      const incOk = Math.abs(p.inclination - 55) <= 2.0;
+      const altOk = Math.abs(p.altitude - 20200) <= 500;
+      const latOk = sim.maxLatObserved >= 52.5;
+      const passed = incOk && altOk && latOk;
       return {
         passed,
         statusText: passed
-          ? 'Challenge Complete ✓ Polar orbit verified over both poles!'
-          : incOk
-            ? `Polar inclination set (${p.inclination.toFixed(1)}°) — watch satellite cross poles (${sim.maxLatObserved.toFixed(0)}°/88°)`
-            : `Goal: Set Inclination to 90° ± 2° Polar Orbit (now ${p.inclination.toFixed(0)}°)`,
-        detailText: `Max latitude observed: ${sim.maxLatObserved.toFixed(1)}°`,
+          ? 'Challenge Complete ✓ 55° MEO orbit verified!'
+          : incOk && altOk
+            ? `Target set (55°, 20,200 km) — observe latitude reach (${sim.maxLatObserved.toFixed(0)}°/53°)`
+            : `Goal: i = 55° ± 2° (now ${p.inclination.toFixed(0)}°) & Alt = 20,200 ± 500 km (now ${Math.round(p.altitude).toLocaleString()} km)`,
+        detailText: `Swept latitude reach: ±${sim.maxLatObserved.toFixed(1)}°`,
       };
     }
 
     case 8: {
-      const r = R_EARTH + p.altitude;
-      const T = orbitalPeriod(r);
-      const altOk = Math.abs(p.altitude - 35786) <= 400;
-      const periodOk = Math.abs(T - 86164.09) <= 900; // ±15 min
-      const passed = altOk && periodOk && sim.observeTimeSec >= 3.0;
+      const altOk = p.altitude >= 600 && p.altitude <= 800;
+      const drift = j2NodalDriftDegPerDay(p.altitude, 0, p.inclination);
+      const driftOk = Math.abs(drift - 0.9856) <= 0.05;
+      const passed = altOk && driftOk;
       return {
         passed,
         statusText: passed
-          ? 'Challenge Complete ✓ Locked onto Geostationary Orbit!'
-          : altOk && periodOk
-            ? `GEO altitude matched — observing station-lock (${sim.observeTimeSec.toFixed(1)}/3.0s)`
-            : `Goal: Match GEO (35,786 ± 400 km, 23h 56m ± 15m). Now ${Math.round(p.altitude).toLocaleString()} km`,
-        detailText: 'Switch Time Warp to 3600× to verify Earth spin lock.',
+          ? `Challenge Complete ✓ Sun-Synchronous lock (${drift.toFixed(2)}°/day)!`
+          : `Goal: Alt 600–800 km (now ${Math.round(p.altitude)} km) & J₂ Drift +0.99 ± 0.05°/day (now ${drift >= 0 ? '+' : ''}${drift.toFixed(2)}°/day)`,
+        detailText: 'Remember: 360° / 365.25 days = +0.986°/day requires slight retrograde tilt (~98°).',
       };
     }
 
     case 9: {
-      const isBuilder = p.explorerMode === 'molniya';
-      const incOk = Math.abs(p.inclination - 63.4) <= 3.0;
-      const apogeeOk = p.apogeeAlt >= 35000;
-      const dwell = molniyaNorthernDwellPct(600, p.apogeeAlt, p.inclination, 45, 270);
+      const incOk = Math.abs(p.inclination - 63.4) <= 2.5;
+      const eccOk = p.eccentricity >= 0.7;
+      const rp = R_EARTH + 600;
+      const ra = rp * ((1 + p.eccentricity) / (1 - p.eccentricity));
+      const haKm = ra - R_EARTH;
+      const dwell = molniyaNorthernDwellPct(600, haKm, p.inclination, 45, 270);
       const dwellOk = dwell >= 65;
-      const passed = isBuilder && incOk && apogeeOk && dwellOk;
+      const passed = incOk && eccOk && dwellOk;
       return {
         passed,
         statusText: passed
-          ? `Challenge Complete ✓ Molniya orbit (${dwell.toFixed(0)}% northern dwell)!`
-          : !isBuilder
-            ? 'Goal: Switch to Molniya Builder and configure i ≈ 63.4°, Apogee ≥ 35,000 km'
-            : `Goal: i = 63.4° ± 3° (now ${p.inclination.toFixed(1)}°), Apogee ≥ 35,000 km (now ${Math.round(p.apogeeAlt).toLocaleString()} km), Dwell ≥ 65% (${dwell.toFixed(0)}%)`,
-        detailText: `Northern dwell > 45° N: ${dwell.toFixed(1)}%`,
+          ? `Challenge Complete ✓ Molniya HEO (${dwell.toFixed(0)}% northern dwell)!`
+          : `Goal: i = 63.4° ± 2.5° (now ${p.inclination.toFixed(1)}°), e ≥ 0.70 (now ${p.eccentricity.toFixed(2)}), Dwell ≥ 65% (${dwell.toFixed(0)}%)`,
+        detailText: `Apogee ${Math.round(haKm).toLocaleString()} km · Northern dwell > 45° N: ${dwell.toFixed(1)}%`,
       };
     }
 
@@ -192,40 +189,37 @@ export function evaluateChallenge(lessonId, sim) {
       if (!sim.launchAnim.launched) {
         return {
           passed: false,
-          statusText: 'Goal: Launch Eastward into a 400 km circular LEO (Δv ≤ 9.00 km/s)',
-          detailText: 'Select direction & pitch profile, then click Launch Rocket.',
+          statusText: 'Goal: Reach 400 ± 50 km circular LEO (Δv ≤ 9.00 km/s)',
+          detailText: 'Choose East/West, set Sideways Tilt & Turn Start Altitude, then Launch Rocket.',
         };
       }
-      const res = sim.launchAnim.outcomeObj || computeEquatorialLaunchOutcome(p.launchDir, p.pitchPct);
+      const res = sim.launchAnim.outcomeObj || computeEquatorialLaunchOutcome(p.launchDir, p.tiltPct, p.turnStartKm);
       const passed = Boolean(res && res.success);
       return {
         passed,
         statusText: passed
-          ? 'Challenge Complete ✓ Equatorial Eastward LEO achieved!'
+          ? 'Challenge Complete ✓ Equatorial Eastward 400 km LEO achieved!'
           : `Outcome: ${res.outcome} (Δv ${res.dvSpent.toFixed(2)} / 9.00 km/s)`,
-        detailText: `Perigee ${Math.round(res.hp)} km · Apogee ${Number.isFinite(res.ha) ? Math.round(res.ha) : '∞'} km`,
+        detailText: `Perigee ${Math.round(res.hp)} km · Apogee ${Math.round(res.ha)} km · e=${res.e.toFixed(2)}`,
       };
     }
 
     case 11: {
-      const launched = sim.launchedOrbit;
-      if (!launched) {
+      if (!sim.missionAnim.launched) {
         return {
           passed: false,
-          statusText: 'Goal: From Kennedy (28.5° N), launch directly to i = 51.6° ± 1.5° with spin assist ≥ 0.25 km/s',
-          detailText: 'Pick Kennedy Space Center, tune Azimuth β, and click Launch into Orbit.',
+          statusText: 'Goal: Reach equatorial GEO (35,786 km, 0°) with Total Δv ≤ 13.25 km/s',
+          detailText: 'Choose a Launch Site, Azimuth β, and Apogee Plane-Change Share, then Run Mission Profile.',
         };
       }
-      const siteOk = launched.siteId === 'kennedy';
-      const incOk = Math.abs(launched.incDeg - 51.6) <= 1.5;
-      const spinOk = launched.spinAssist >= 0.25;
-      const passed = siteOk && incOk && spinOk;
+      const b = sim.missionAnim.budgetObj;
+      const passed = Boolean(b && b.totalDv <= 13.25);
       return {
         passed,
         statusText: passed
-          ? `Challenge Complete ✓ Launched to i = ${launched.incDeg.toFixed(1)}° from Kennedy!`
-          : `Launched from ${launched.siteName}: i=${launched.incDeg.toFixed(1)}° (need Kennedy 28.5° N → 51.6° ± 1.5°, spin assist ≥ 0.25 km/s)`,
-        detailText: `Spin assist: ${launched.spinAssist >= 0 ? '+' : ''}${launched.spinAssist.toFixed(3)} km/s`,
+          ? `Challenge Complete ✓ Reached GEO using ${b.totalDv.toFixed(2)} / 13.25 km/s!`
+          : `Total Δv ${b.totalDv.toFixed(2)} km/s exceeded the 13.25 km/s rocket cap!`,
+        detailText: `Launch ${b.launchDv.toFixed(2)} + LEO Plane ${b.leoPlaneDv.toFixed(2)} + Transfer/Apogee ${(b.burn1Dv + b.burn2Dv).toFixed(2)} km/s`,
       };
     }
 
@@ -234,86 +228,63 @@ export function evaluateChallenge(lessonId, sim) {
       if (!launched) {
         return {
           passed: false,
-          statusText: 'Goal: Wait for a launch window at Kennedy and launch within 2.0° of the green plane (plane Δv ≤ 0.25 km/s)',
-          detailText: 'Use Scrub Clock or Time Warp until Window is OPEN, set NE/SE azimuth, and Launch Now.',
+          statusText: 'Goal: Launch inside the window (≤ 2.0° plane error) into 400 ± 50 km, 51.6° orbit',
+          detailText: 'Pick a site ≤ 51.6° latitude, scrub until Window OPEN, set Azimuth & Altitude, and Launch Now.',
         };
       }
-      const errOk = launched.planeErrorDeg <= 2.0;
-      const dvOk = launched.planeChangeDvSpent <= 0.25;
-      const passed = errOk && dvOk;
+      const errOk = launched.planeErrorDeg <= 2.0 && launched.planeChangeDvSpent <= 0.25;
+      const altOk = Math.abs(launched.altitudeKm - 400) <= 50;
+      const passed = errOk && altOk;
       return {
         passed,
         statusText: passed
-          ? `Challenge Complete ✓ Clean window launch (error ${launched.planeErrorDeg.toFixed(1)}°, plane Δv ${launched.planeChangeDvSpent.toFixed(2)} km/s)!`
-          : `Plane error ${launched.planeErrorDeg.toFixed(1)}° (need ≤ 2.0°) · Plane Δv ${launched.planeChangeDvSpent.toFixed(2)} km/s (cap 0.25 km/s)`,
-        detailText: 'Reset and align the launchpad directly under the green plane before launching.',
+          ? `Challenge Complete ✓ Clean window launch (error ${launched.planeErrorDeg.toFixed(1)}°, ${launched.altitudeKm} km)!`
+          : `Error ${launched.planeErrorDeg.toFixed(1)}° (need ≤ 2.0°), Alt ${launched.altitudeKm} km (need 400 ± 50 km)`,
+        detailText: `Plane-change penalty: ${launched.planeChangeDvSpent.toFixed(2)} km/s`,
       };
     }
 
-    case 13: {
-      const altOk = p.altitude >= 500 && p.altitude <= 800;
-      const eccOk = p.eccentricity <= 0.02;
-      const incOk = p.inclination >= 97.0 && p.inclination <= 99.0;
-      const passed = altOk && eccOk && incOk;
-      return {
-        passed,
-        statusText: passed
-          ? 'Challenge Complete ✓ Global Optical Earth-Mapping SSO selected!'
-          : `Goal: Alt 500–800 km (${Math.round(p.altitude)} km), e ≤ 0.02 (${p.eccentricity.toFixed(2)}), i 97–99° (${p.inclination.toFixed(1)}°)`,
-        detailText: 'Avoid the Van Allen radiation belts while keeping lighting Sun-Synchronous.',
-      };
-    }
-
-    case 14: {
-      if (!sim.missionAnim.launched) {
+    case 13:
+    case 14:
+    case 15:
+    case 16:
+    case 17: {
+      const brief = MISSION_BRIEFS[lessonId];
+      const m = sim.mission;
+      if (!m.launched) {
         return {
           passed: false,
-          statusText: 'Goal: Reach circular equatorial GEO (35,786 km, i ≤ 2°) with Total Δv ≤ 13.25 km/s',
-          detailText: 'Pick Launch Site and Plane Change Strategy, then click Run Mission Profile.',
-        };
-      }
-      const b = sim.missionAnim.budgetObj;
-      const passed = b && b.totalDv <= 13.25 && b.finalIncDeg <= 2.0;
-      return {
-        passed,
-        statusText: passed
-          ? `Challenge Complete ✓ Reached GEO using ${b.totalDv.toFixed(2)} / 13.25 km/s!`
-          : `Total Δv ${b.totalDv.toFixed(2)} km/s exceeded the 13.25 km/s rocket cap!`,
-        detailText: `Launch ${b.launchDv.toFixed(2)} + Transfer/Plane ${b.transferAndPlaneDv.toFixed(2)} km/s`,
-      };
-    }
-
-    case 15: {
-      const brief = CAPSTONE_BRIEFS.find((b) => b.id === p.briefId) || CAPSTONE_BRIEFS[0];
-      const cap = sim.capstone;
-      if (!cap.launched) {
-        return {
-          passed: false,
-          statusText: `Brief: ${brief.shortTitle} — Launch to parking orbit, then execute burns`,
+          statusText: `${brief.shortTitle} — Configure launch & click Launch Rocket`,
           detailText: brief.hint,
         };
       }
-      const orbit = orbitFromState2D(cap.sat.pos, cap.sat.vel);
-      const hpOk = brief.mode === 'elliptical'
-        ? orbit.hp >= brief.targetHpMin
-        : orbit.hp >= brief.targetAltMin && orbit.hp <= brief.targetAltMax;
-      const haOk = brief.mode === 'elliptical'
-        ? Number.isFinite(orbit.ha) && orbit.ha >= brief.targetHaMin
-        : Number.isFinite(orbit.ha) && orbit.ha >= brief.targetAltMin && orbit.ha <= brief.targetAltMax;
-      const eccOk = brief.mode === 'elliptical'
-        ? orbit.e >= brief.minEcc && orbit.e < 1.0
-        : orbit.e <= brief.maxEcc;
-      const incOk = cap.incDeg >= brief.targetIncMin && cap.incDeg <= brief.targetIncMax;
-      const dvOk = cap.totalDv <= brief.maxTotalDv;
-      const allMet = hpOk && haOk && eccOk && incOk && dvOk;
-      const passed = allMet && cap.stableTimeSec >= 3.0;
+      const orbit = orbitFromState2D(m.sat.pos, m.sat.vel);
+      const hpOk =
+        brief.mode === 'elliptical'
+          ? orbit.hp >= brief.targetHpMin
+          : orbit.hp >= brief.targetAltMin && orbit.hp <= brief.targetAltMax;
+      const haOk =
+        brief.mode === 'elliptical'
+          ? Number.isFinite(orbit.ha) && orbit.ha >= brief.targetHaMin
+          : Number.isFinite(orbit.ha) && orbit.ha >= brief.targetAltMin && orbit.ha <= brief.targetAltMax;
+      const eccOk =
+        brief.mode === 'elliptical' ? orbit.e >= brief.minEcc && orbit.e < 1.0 : orbit.e <= brief.maxEcc;
+      const incOk = m.incDeg >= brief.targetIncMin && m.incDeg <= brief.targetIncMax;
+      const dvOk = m.totalDv <= brief.maxTotalDv;
+      const windowErr = brief.requiresWindow
+        ? planeAngleDiffDeg(m.incDeg, m.raanDeg, 51.6, brief.targetRaanDeg)
+        : 0;
+      const winOk = !brief.requiresWindow || windowErr <= brief.maxPlaneErrorDeg;
+
+      const allMet = hpOk && haOk && eccOk && incOk && dvOk && winOk;
+      const passed = allMet && m.stableTimeSec >= 3.0;
       return {
         passed,
         statusText: passed
-          ? `Capstone Complete ✓ ${brief.shortTitle} verified!`
+          ? `Mission Complete ✓ ${brief.shortTitle} verified!`
           : allMet
-            ? `All mission metrics green — verifying orbital stability (${cap.stableTimeSec.toFixed(1)}/3.0s)`
-            : `Target ${brief.shortTitle}: hp=${Math.round(orbit.hp)} km, ha=${Number.isFinite(orbit.ha) ? Math.round(orbit.ha) : '∞'} km, e=${orbit.e.toFixed(2)}, i=${cap.incDeg.toFixed(1)}°, Δv=${cap.totalDv.toFixed(2)}/${brief.maxTotalDv.toFixed(2)}`,
+            ? `All specs green — verifying orbital stability (${m.stableTimeSec.toFixed(1)}/3.0s)`
+            : `${brief.shortTitle}: hp=${Math.round(orbit.hp)} km, ha=${Number.isFinite(orbit.ha) ? Math.round(orbit.ha) : '∞'} km, e=${orbit.e.toFixed(2)}, i=${m.incDeg.toFixed(1)}°, Δv=${m.totalDv.toFixed(2)}/${brief.maxTotalDv.toFixed(2)}${brief.requiresWindow ? `, WinErr=${windowErr.toFixed(1)}°` : ''}`,
         detailText: brief.hint,
       };
     }
@@ -321,23 +292,4 @@ export function evaluateChallenge(lessonId, sim) {
     default:
       return { passed: false, statusText: '', detailText: '' };
   }
-}
-
-export function previewLaunchMetrics(site, azDeg) {
-  return {
-    incDeg: launchInclinationDeg(site.latDeg, azDeg),
-    spinAssist: launchSpinAssist(site.latDeg, azDeg),
-  };
-}
-
-export function previewMissionBudget(site, planeChangeStrategy) {
-  return computeMissionBudget({
-    siteLatDeg: site.latDeg,
-    azDeg: 90,
-    parkingAltKm: 200,
-    targetHpKm: 35786,
-    targetHaKm: 35786,
-    targetIncDeg: 0,
-    planeChangeStrategy,
-  });
 }

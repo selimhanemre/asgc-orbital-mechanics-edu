@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GEO_ALT_KM, R_EARTH } from '../src/constants.js';
+import { GEO_ALT_KM, R_EARTH, T_SIDEREAL } from '../src/constants.js';
 import {
   circularSpeed,
   computeEquatorialLaunchOutcome,
   computeMissionBudget,
   escapeSpeed,
   hohmannDeltaV,
+  isGeoLockedOrbit,
   j2NodalDriftDegPerDay,
   launchInclinationDeg,
   launchPlaneErrorDeg,
@@ -14,42 +15,48 @@ import {
   molniyaNorthernDwellPct,
   orbitFromState2D,
   orbitalPeriod,
+  planeAngleDiffDeg,
   stateFromElements2D,
   stepGravity2D,
 } from '../src/physics.js';
 
-test('circular and escape speeds match two-body constants', () => {
-  assert.ok(Math.abs(circularSpeed(R_EARTH + 400) - 7.6726) < 0.01);
-  assert.ok(Math.abs(escapeSpeed(R_EARTH + 400) - 10.85) < 0.02);
-  assert.ok(Math.abs(circularSpeed(R_EARTH + 2000) - 6.901) < 0.01);
+test('circular and escape speeds match equatorial Earth constants', () => {
+  assert.ok(Math.abs(circularSpeed(R_EARTH + 400) - 7.669) < 0.01);
+  assert.ok(Math.abs(escapeSpeed(R_EARTH + 400) - 10.845) < 0.02);
+  assert.ok(Math.abs(circularSpeed(R_EARTH + 2000) - 6.898) < 0.01);
   assert.ok(Math.abs(circularSpeed(R_EARTH + GEO_ALT_KM) - 3.075) < 0.01);
 });
 
-test('orbital periods match LEO, 12h MEO, and GEO sidereal day', () => {
+test('orbital periods match LEO, 12h MEO, and exact GEO sidereal day', () => {
   const tLeoMin = orbitalPeriod(R_EARTH + 400) / 60;
-  assert.ok(Math.abs(tLeoMin - 92.41) < 0.1);
+  assert.ok(Math.abs(tLeoMin - 92.56) < 0.1);
 
-  const tMeoHr = orbitalPeriod(R_EARTH + 20240) / 3600;
-  assert.ok(Math.abs(tMeoHr - 12.0) < 0.05);
+  const tMeoHr = orbitalPeriod(R_EARTH + 20200) / 3600;
+  assert.ok(Math.abs(tMeoHr - 11.97) < 0.1);
 
-  const tGeoSec = orbitalPeriod(42164.17);
-  assert.ok(Math.abs(tGeoSec - 86164.1) < 5);
+  const tGeoSec = orbitalPeriod(R_EARTH + GEO_ALT_KM);
+  assert.ok(Math.abs(tGeoSec - T_SIDEREAL) < 1.0);
 });
 
 test('Hohmann transfer LEO to GEO Δv matches analytical values', () => {
   const h = hohmannDeltaV(R_EARTH + 400, R_EARTH + GEO_ALT_KM);
-  assert.ok(Math.abs(h.dv1 - 2.40) < 0.02);
+  assert.ok(Math.abs(h.dv1 - 2.4) < 0.02);
   assert.ok(Math.abs(h.dv2 - 1.46) < 0.02);
   assert.ok(Math.abs(h.totalDv - 3.86) < 0.03);
 });
 
-test('2D orbit round-trip and Velocity-Verlet energy conservation', () => {
+test('2D orbit round-trip, GEO lock helper, and Velocity-Verlet energy conservation', () => {
   const a = R_EARTH + 2500;
   const e = 0.25;
   const st = stateFromElements2D(a, e, 0.4, 0.7);
   const orb = orbitFromState2D(st.pos, st.vel);
   assert.ok(Math.abs(orb.a - a) < 1e-4);
   assert.ok(Math.abs(orb.e - e) < 1e-6);
+
+  const geoSt = stateFromElements2D(R_EARTH + GEO_ALT_KM, 0, 0, 0);
+  const geoOrb = orbitFromState2D(geoSt.pos, geoSt.vel);
+  assert.equal(isGeoLockedOrbit(geoOrb, 0), true);
+  assert.equal(isGeoLockedOrbit(geoOrb, 5), false);
 
   let { pos, vel } = stateFromElements2D(R_EARTH + 2000, 0, 0, 0);
   const initialEnergy = orbitFromState2D(pos, vel).energy;
@@ -62,33 +69,35 @@ test('2D orbit round-trip and Velocity-Verlet energy conservation', () => {
   assert.ok(Math.abs(finalEnergy - initialEnergy) < 1e-4);
 });
 
-test('spherical launch inclination, spin assist, and 3D launch window geometry', () => {
-  // Kennedy 28.5° N at 45° NE hits ~51.6° ISS inclination
+test('spherical launch inclination, spin assist, and 3D plane alignment', () => {
   const incIss = launchInclinationDeg(28.5, 45);
   assert.ok(Math.abs(incIss - 51.6) < 0.2);
   assert.ok(launchSpinAssist(28.5, 90) > launchSpinAssist(57.4, 90));
 
-  // Vandenberg 34.7° N at 189.3° SSW hits ~97.6° SSO
   const incSso = launchInclinationDeg(34.7, 189.3);
   assert.ok(Math.abs(incSso - 97.6) < 0.3);
 
-  // At ascending node lon=0, lat=0, launching at azimuth (90 - 51.6) gives zero error against 51.6° RAAN=0 plane
   const errZero = launchPlaneErrorDeg(0, 0, 90 - 51.6, 51.6, 0);
   assert.ok(errZero < 0.05);
+  assert.ok(planeAngleDiffDeg(51.6, 0, 51.6, 0) < 1e-6);
 });
 
 test('J2 SSO precession and Molniya northern dwell calculations', () => {
-  const drift = j2NodalDriftDegPerDay(600, 0, 97.8);
-  assert.ok(Math.abs(drift - 0.986) < 0.15);
+  const drift = j2NodalDriftDegPerDay(700, 0, 98.2);
+  assert.ok(Math.abs(drift - 0.986) < 0.06);
 
-  const dwell = molniyaNorthernDwellPct(600, 39870, 63.4, 45, 270);
-  assert.ok(dwell > 65);
+  const rp = R_EARTH + 600;
+  const ra = rp * (1.72 / 0.28);
+  const ha = ra - R_EARTH;
+  const dwell = molniyaNorthernDwellPct(600, ha, 63.4, 45, 270);
+  assert.ok(dwell >= 65);
 });
 
-test('equatorial launch and GEO mission budgeting enforce physical limits', () => {
-  assert.equal(computeEquatorialLaunchOutcome('east', 90).success, true);
-  assert.equal(computeEquatorialLaunchOutcome('west', 90).success, false);
-  assert.equal(computeEquatorialLaunchOutcome('vertical', 90).success, false);
+test('L10 equatorial ascent and L11 apogee Δv share budgeting enforce physical limits', () => {
+  assert.equal(computeEquatorialLaunchOutcome('east', 85, 70).success, true);
+  assert.equal(computeEquatorialLaunchOutcome('west', 90, 70).success, false);
+  assert.equal(computeEquatorialLaunchOutcome('east', 50, 70).success, false); // shallow tilt fails
+  assert.equal(computeEquatorialLaunchOutcome('east', 90, 20).success, false); // low turn drag fails
 
   const kourouApogee = computeMissionBudget({
     siteLatDeg: 5.2,
@@ -97,7 +106,7 @@ test('equatorial launch and GEO mission budgeting enforce physical limits', () =
     targetHpKm: GEO_ALT_KM,
     targetHaKm: GEO_ALT_KM,
     targetIncDeg: 0,
-    planeChangeStrategy: 'apogee',
+    apogeeSharePct: 100,
   });
   assert.ok(kourouApogee.totalDv < 13.0);
 
@@ -108,7 +117,7 @@ test('equatorial launch and GEO mission budgeting enforce physical limits', () =
     targetHpKm: GEO_ALT_KM,
     targetHaKm: GEO_ALT_KM,
     targetIncDeg: 0,
-    planeChangeStrategy: 'leo',
+    apogeeSharePct: 0,
   });
   assert.ok(kennedyLeoPlane.totalDv > 15.0);
 
@@ -119,7 +128,7 @@ test('equatorial launch and GEO mission budgeting enforce physical limits', () =
     targetHpKm: GEO_ALT_KM,
     targetHaKm: GEO_ALT_KM,
     targetIncDeg: 0,
-    planeChangeStrategy: 'apogee',
+    apogeeSharePct: 100,
   });
   assert.ok(kodiakApogee.totalDv > 13.5);
 });

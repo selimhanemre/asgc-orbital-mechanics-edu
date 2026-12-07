@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <title>ASGC Orbital Mechanics Tool | Interactive Course</title>
+  <title>OrbitLab Edu | Interactive Orbital Mechanics Course</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <div class="app-shell">
-    <!-- Left Full-Height Sidebar: Lessons 1-15 -->
+    <!-- Left Full-Height Sidebar: Lessons 1-17 -->
     <aside class="sidebar" aria-label="Course syllabus">
       <div class="sidebar-header">
-        <h1>ASGC Orbital Tool</h1>
-        <p class="sidebar-subtitle">Orbital Mechanics Course (15 Lessons)</p>
+        <h1>OrbitLab Edu</h1>
+        <p class="sidebar-subtitle">Orbital Mechanics Course (17 Lessons)</p>
         <div class="progress-summary" aria-live="polite">
-          <span id="progress-count">0 / 15 Completed</span>
+          <span id="progress-count">0 / 17 Completed</span>
           <div class="progress-track" aria-hidden="true">
             <div id="progress-fill" class="progress-fill"></div>
           </div>
@@ -35,45 +35,30 @@
 
     <!-- Right Workspace: Main Simulation View (Top) + Bottom Console (Bottom) -->
     <main class="workspace">
-      <!-- Top-Right Main Simulation View (~65-70% height) -->
+      <!-- Top-Right Main Simulation View -->
       <section class="sim-stage" aria-label="Interactive orbital simulation">
         <canvas id="sim-canvas" aria-label="Orbital mechanics visualization canvas"></canvas>
 
-        <!-- Top HUD Bar (Flex: prevents telemetry & actions overlap) -->
+        <!-- Top HUD Bar -->
         <div class="sim-hud-bar">
           <div id="telemetry-hud" class="hud-telemetry"></div>
           <div class="hud-actions">
             <div id="scale-badge" class="scale-badge" aria-label="Visual scale">True 2D</div>
             <button
-              id="toggle-math-btn"
+              id="open-slides-btn"
               type="button"
               class="btn btn-chip"
-              aria-expanded="false"
-              aria-controls="math-panel"
             >
-              Show Math
+              Lesson Slides
             </button>
           </div>
         </div>
 
-        <!-- Expandable Show Math Overlay -->
-        <section id="math-panel" class="math-panel" aria-labelledby="math-panel-title" hidden>
-          <div class="math-panel-header">
-            <h2 id="math-panel-title">Orbital Math &amp; Formulas</h2>
-            <button id="close-math-btn" type="button" class="btn-icon" aria-label="Close math overlay">✕</button>
-          </div>
-          <div id="math-content" class="math-content"></div>
-        </section>
-
-        <!-- Compact Legend Overlay (Bottom-Left of Canvas) -->
-        <div id="canvas-legend" class="canvas-legend" aria-hidden="true">
-          <span class="legend-item"><i class="swatch swatch-sat"></i> Orbit</span>
-          <span class="legend-item"><i class="swatch swatch-ghost"></i> Planned</span>
-          <span class="legend-item"><i class="swatch swatch-target"></i> Target</span>
-        </div>
+        <!-- Dynamic Per-Lesson Canvas Legend (Bottom-Left of Canvas) -->
+        <div id="canvas-legend" class="canvas-legend" aria-label="Visualization legend"></div>
       </section>
 
-      <!-- Bottom Console (~30-35% height): Reading -> Controls -> Complete > CTA -->
+      <!-- Bottom Console: Explanation + Physics & Math -> Controls -> Complete > CTA -->
       <section class="bottom-console" aria-label="Lesson guide and simulation controls">
         <div class="reading-band">
           <div class="lesson-heading-row">
@@ -82,8 +67,17 @@
               Goal: Pending
             </div>
           </div>
-          <p id="lesson-reading" class="lesson-reading"></p>
-          <p id="goal-detail" class="goal-detail"></p>
+
+          <div class="reading-columns">
+            <div class="explanation-col">
+              <p id="lesson-reading" class="lesson-reading"></p>
+              <p id="goal-detail" class="goal-detail"></p>
+            </div>
+            <aside class="math-box" aria-label="Physics and math formulas">
+              <h3 class="math-box-title">Physics &amp; Math</h3>
+              <div id="math-content" class="math-content"></div>
+            </aside>
+          </div>
         </div>
 
         <div class="controls-band">
@@ -121,11 +115,42 @@
     </main>
   </div>
 
+  <!-- Centered Lesson Intro Carousel Modal -->
+  <dialog id="intro-dialog" class="intro-dialog" closedby="any" aria-labelledby="intro-dialog-title">
+    <section class="intro-carousel" aria-roledescription="carousel" aria-labelledby="intro-dialog-title">
+      <div class="intro-header">
+        <div>
+          <p id="intro-module-kicker" class="intro-kicker"></p>
+          <h1 id="intro-dialog-title" class="intro-title"></h1>
+        </div>
+        <button id="intro-close-btn" type="button" class="btn-icon intro-close-btn" aria-label="Close lesson intro">
+          ✕
+        </button>
+      </div>
+
+      <div id="intro-track" class="carousel-track" tabindex="0" role="group" aria-label="Lesson slides"></div>
+
+      <p id="intro-live-status" class="visually-hidden" role="status" aria-live="polite"></p>
+
+      <div class="intro-footer">
+        <button id="intro-skip-btn" type="button" class="btn btn-ghost btn-sm">
+          Skip
+        </button>
+
+        <nav id="intro-markers" class="carousel-markers" aria-label="Choose a slide"></nav>
+
+        <button id="intro-next-btn" type="button" class="btn btn-primary">
+          Next &gt;
+        </button>
+      </div>
+    </section>
+  </dialog>
+
   <!-- Native Modal Confirmation for Reset Progress -->
   <dialog id="reset-dialog" closedby="any" aria-labelledby="reset-dialog-title">
     <form method="dialog" class="dialog-body">
       <h1 id="reset-dialog-title">Reset Course Progress?</h1>
-      <p>This will clear all completed lesson checkmarks and capstone badges saved in this browser.</p>
+      <p>This will clear all completed lesson checkmarks and intro history saved in this browser.</p>
       <div class="dialog-actions">
         <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
         <button type="submit" value="confirm" class="btn btn-danger">Reset All</button>
