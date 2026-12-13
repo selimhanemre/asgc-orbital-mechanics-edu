@@ -4,10 +4,13 @@ import { GEO_ALT_KM, R_EARTH, T_SIDEREAL } from '../src/constants.js';
 import {
   circularSpeed,
   computeEquatorialLaunchOutcome,
+  computeLaunchArgInPlane,
   computeMissionBudget,
   escapeSpeed,
   hohmannDeltaV,
+  isGeoGulfAligned,
   isGeoLockedOrbit,
+  isMolniyaUsRussiaAligned,
   j2NodalDriftDegPerDay,
   launchInclinationDeg,
   launchPlaneErrorDeg,
@@ -16,11 +19,13 @@ import {
   orbitFromState2D,
   orbitalPeriod,
   planeAngleDiffDeg,
+  predictApogeeSubpoints,
   stateFromElements2D,
   stepGravity2D,
 } from '../src/physics.js';
 
 test('circular and escape speeds match equatorial Earth constants', () => {
+  assert.ok(Math.abs(circularSpeed(R_EARTH + 345) - 7.7) < 0.002);
   assert.ok(Math.abs(circularSpeed(R_EARTH + 400) - 7.669) < 0.01);
   assert.ok(Math.abs(escapeSpeed(R_EARTH + 400) - 10.845) < 0.02);
   assert.ok(Math.abs(circularSpeed(R_EARTH + 2000) - 6.898) < 0.01);
@@ -131,4 +136,26 @@ test('L10 equatorial ascent and L11 apogee Δv share budgeting enforce physical 
     apogeeSharePct: 100,
   });
   assert.ok(kodiakApogee.totalDv > 13.5);
+});
+
+test('GEO Gulf of Mexico, launch-plane placement, and US/Russia Molniya apogee helpers match orbital geometry', () => {
+  assert.equal(isGeoGulfAligned(-90), true);
+  assert.equal(isGeoGulfAligned(-10), false);
+
+  const uArg = computeLaunchArgInPlane(5.2, -52.8, 5.2, -142.8);
+  assert.ok(Math.abs(uArg - Math.PI / 2) < 0.02);
+
+  // 12h Molniya with omega=270 deg (apogee North), raan=90 deg -> apogee ECI lon=180 -> lon1 ~ +90 E (Russia), lon2 ~ -90 W (US)
+  const aMol = (R_EARTH + 550 + R_EARTH + 39870) / 2;
+  const eMol = (39870 - 550) / (39870 + 550 + 2 * R_EARTH);
+  const perigeeSt = stateFromElements2D(aMol, eMol, (270 * Math.PI) / 180, 0);
+  const pred = predictApogeeSubpoints(perigeeSt.pos, perigeeSt.vel, 63.4, 90, 0);
+  assert.ok(pred.apogeeLatDeg > 60);
+  assert.equal(isMolniyaUsRussiaAligned(pred), true);
+
+  // Inverted southern apogee (omega=90 deg) fails Northern US/Russia requirement
+  const badSt = stateFromElements2D(aMol, eMol, (90 * Math.PI) / 180, 0);
+  const badPred = predictApogeeSubpoints(badSt.pos, badSt.vel, 63.4, 90, 0);
+  assert.ok(badPred.apogeeLatDeg < -60);
+  assert.equal(isMolniyaUsRussiaAligned(badPred), false);
 });

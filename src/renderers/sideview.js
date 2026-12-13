@@ -179,7 +179,8 @@ function renderLesson8(ctx, w, h, sim) {
 }
 
 /**
- * Lesson 9: Molniya Orbit rendered in Lesson 7's tilted 3D-side ring style with real eccentricity!
+ * Lesson 9: Molniya Orbit rotated around the screen Z-axis like Lesson 7,
+ * with eccentricity stretching apogee cleanly toward the northern hemisphere.
  */
 function renderLesson9(ctx, w, h, sim) {
   const hp = 600;
@@ -189,80 +190,121 @@ function renderLesson9(ctx, w, h, sim) {
   const ha = ra - R_EARTH;
   const a = (rp + ra) / 2;
 
-  // Dynamic center shift so high apogees fit cleanly while Earth stays large
-  const cx = w * 0.5;
-  const cy = h * (0.52 + e * 0.28);
-  const topSpaceKm = ra * Math.sin(Math.max(0.25, sim.params.inclination * DEG2RAD)) + 3000;
-  const maxSpanKm = Math.max(13000, topSpaceKm);
-  const kmPerPx = maxSpanKm / Math.max(140, cy - 52);
-  const earthPx = Math.max(32, R_EARTH / kmPerPx);
+  const incRad = sim.params.inclination * DEG2RAD;
+  const cosI = Math.cos(incRad);
+  const sinI = Math.sin(incRad);
+
+  // Orbit offset (km relative to Earth focus) rotated around screen Z-axis (-incRad)
+  const orbitOffsetKm = (nuRad) => {
+    const p = a * (1 - e * e);
+    const r = p / (1 + e * Math.cos(nuRad));
+    // Perigee (nu = 0) stays anchored at -rp; Apogee (nu = pi) elongates to +ra
+    const xRing = -r * Math.cos(nuRad);
+    const yRing = r * Math.sin(nuRad) * 0.18;
+    return {
+      dxKm: xRing * cosI + yRing * sinI,
+      dyKm: -xRing * sinI + yRing * cosI,
+    };
+  };
+
+  // Exact bounding box so Earth shifts naturally to keep elongated apogee unclipped
+  let minX = -R_EARTH * 1.6;
+  let maxX = R_EARTH * 1.6;
+  let minY = -R_EARTH * 1.55;
+  let maxY = R_EARTH * 1.75;
+  for (let k = 0; k < 120; k += 1) {
+    const { dxKm, dyKm } = orbitOffsetKm((k / 120) * 2 * Math.PI);
+    if (dxKm < minX) minX = dxKm;
+    if (dxKm > maxX) maxX = dxKm;
+    if (dyKm < minY) minY = dyKm;
+    if (dyKm > maxY) maxY = dyKm;
+  }
+
+  const padX = 52;
+  const padTop = 64;
+  const padBot = 48;
+  const availW = Math.max(220, w - padX * 2);
+  const availH = Math.max(160, h - padTop - padBot);
+  const kmPerPx = Math.max(13000 / (Math.min(w, h) * 0.44), (maxX - minX) / availW, (maxY - minY) / availH);
+
+  const cx = padX + (availW - (maxX - minX) / kmPerPx) / 2 - minX / kmPerPx;
+  const cy = padTop + (availH - (maxY - minY) / kmPerPx) / 2 - minY / kmPerPx;
+  const earthPx = Math.max(26, R_EARTH / kmPerPx);
+
+  // Subtle green northern cap (>45 deg N) on Earth
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, earthPx, 0, Math.PI * 2);
+  ctx.clip();
+  const y45 = cy - Math.sin(45 * DEG2RAD) * earthPx;
+  ctx.fillStyle = 'rgba(34, 197, 94, 0.22)';
+  ctx.fillRect(cx - earthPx, cy - earthPx, earthPx * 2, y45 - (cy - earthPx));
+  ctx.restore();
 
   drawEarthDisc(ctx, cx, cy, earthPx, sim.earthAngle, true);
 
-  // Equatorial reference & North-South spin axis
+  // Equatorial reference, spin axis, and 45 N threshold
   ctx.save();
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
   ctx.setLineDash([5, 4]);
   ctx.beginPath();
-  ctx.moveTo(cx - earthPx * 2.1, cy);
+  ctx.moveTo(cx - earthPx * 1.9, cy);
   ctx.lineTo(cx + earthPx * 2.1, cy);
   ctx.moveTo(cx, cy - earthPx * 1.45);
   ctx.lineTo(cx, cy + earthPx * 1.45);
   ctx.stroke();
 
-  // Arctic >45° N latitude band on Earth
   ctx.strokeStyle = 'rgba(34, 197, 94, 0.65)';
-  const y45 = cy - Math.sin(45 * DEG2RAD) * earthPx;
   ctx.beginPath();
-  ctx.moveTo(cx - earthPx * 1.3, y45);
-  ctx.lineTo(cx + earthPx * 1.3, y45);
+  ctx.moveTo(cx - earthPx * 1.35, y45);
+  ctx.lineTo(cx + earthPx * 1.35, y45);
   ctx.stroke();
   ctx.restore();
-  drawCanvasLabel(ctx, 'Arctic >45° N', cx + earthPx * 1.35, y45 + 4, '#86efac');
+  drawCanvasLabel(ctx, 'Arctic >45° N', cx + earthPx * 1.38, y45 + 4, '#86efac');
 
-  // Project eccentric Molniya ellipse in L7's tilted 3D-side style
-  const incRad = sim.params.inclination * DEG2RAD;
-  const yawRad = 18 * DEG2RAD; // subtle depth tilt matching L7's 3D ellipse perspective
-  const projectMolniyaPoint = (nuRad) => {
-    const p = a * (1 - e * e);
-    const r = p / (1 + e * Math.cos(nuRad));
-    // argPerigee = 270 deg => u = nu - PI/2; at apogee (nu=PI), u = +PI/2 (Northern peak)
-    const u = nuRad - Math.PI / 2;
-    const xOrb = r * Math.cos(u);
-    const yOrb = r * Math.sin(u);
-    const x3 = xOrb;
-    const y3 = yOrb * Math.sin(incRad);
-    const z3 = -yOrb * Math.cos(incRad);
+  if (sim.params.inclination > 2) {
+    ctx.save();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, earthPx * 1.24, 0, -incRad, true);
+    ctx.stroke();
+    ctx.restore();
+    drawCanvasLabel(ctx, `i = ${sim.params.inclination.toFixed(1)}°`, cx + earthPx * 1.28, cy - earthPx * 0.35, '#fde68a');
+  }
 
-    const sx = cx + (x3 * Math.cos(yawRad) + z3 * Math.sin(yawRad)) / kmPerPx;
-    const sy = cy - y3 / kmPerPx;
-    const depth = -x3 * Math.sin(yawRad) + z3 * Math.cos(yawRad);
-    return { sx, sy, depth };
-  };
-
+  // Orbit ring rotated around screen Z-axis like Lesson 7
   ctx.save();
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 2.4;
   ctx.beginPath();
   for (let k = 0; k <= 180; k += 1) {
-    const nu = (k / 180) * 2 * Math.PI;
-    const pt = projectMolniyaPoint(nu);
-    if (k === 0) ctx.moveTo(pt.sx, pt.sy);
-    else ctx.lineTo(pt.sx, pt.sy);
+    const { dxKm, dyKm } = orbitOffsetKm((k / 180) * 2 * Math.PI);
+    const sx = cx + dxKm / kmPerPx;
+    const sy = cy + dyKm / kmPerPx;
+    if (k === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
   }
   ctx.closePath();
   ctx.stroke();
   ctx.restore();
 
-  const satPt = projectMolniyaPoint(sim.ellip4Angle);
-  drawSatelliteMarker(ctx, satPt.sx, satPt.sy, 'Molniya');
+  const pOff = orbitOffsetKm(0);
+  drawCanvasLabel(ctx, 'P (600 km)', cx + pOff.dxKm / kmPerPx - 6, cy + pOff.dyKm / kmPerPx + 12, '#86efac', 'right');
+  if (e > 0.05) {
+    const aOff = orbitOffsetKm(Math.PI);
+    drawCanvasLabel(ctx, `A (${Math.round(ha).toLocaleString()} km)`, cx + aOff.dxKm / kmPerPx + 6, cy + aOff.dyKm / kmPerPx - 6, '#fde68a');
+  }
+
+  const satOff = orbitOffsetKm(sim.ellip4Angle);
+  drawSatelliteMarker(ctx, cx + satOff.dxKm / kmPerPx, cy + satOff.dyKm / kmPerPx, 'Molniya');
 
   const dwell = molniyaNorthernDwellPct(hp, ha, sim.params.inclination, 45, 270);
   drawCanvasLabel(
     ctx,
     `Northern Dwell (>45° N): ${dwell.toFixed(1)}% · i = ${sim.params.inclination.toFixed(1)}°`,
     cx,
-    cy + earthPx * 1.65,
+    cy + earthPx * 1.62,
     dwell >= 65 && Math.abs(sim.params.inclination - 63.4) <= 2.5 ? '#86efac' : '#fde68a',
     'center'
   );

@@ -7,6 +7,7 @@ import {
   isGeoLockedOrbit,
   orbitFromState2D,
   sampleOrbitPoints2D,
+  signedAngleDiffDeg,
   stateFromElements2D,
 } from '../physics.js';
 import {
@@ -34,7 +35,7 @@ export function renderTopDown(ctx, w, h, sim, lesson) {
   } else if (lesson.id === 2 || lesson.id === 3) {
     viewRadiusKm = Math.max(11500, (R_EARTH + sim.params.altitude) * 1.28);
   } else if (lesson.id === 4) {
-    const rp = R_EARTH + 400;
+    const rp = R_EARTH + 345;
     const orbit = orbitFromState2D([rp, 0], [0, sim.params.perigeeSpeed]);
     const maxR = Number.isFinite(orbit.ra) ? orbit.ra : 32000;
     viewRadiusKm = Math.max(12000, Math.min(48000, maxR * 1.22));
@@ -174,13 +175,17 @@ function renderLesson2(ctx, cx, cy, kmPerPx, sim) {
   ctx.lineTo(cx + rPx, cy);
   ctx.stroke();
 
-  // Swept lap arc
-  ctx.setLineDash([]);
-  ctx.strokeStyle = 'rgba(34, 197, 94, 0.55)';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(cx, cy, rPx, 0, -Math.min(sim.angleSwept, Math.PI * 2), true);
-  ctx.stroke();
+  // Swept lap arc starting at satellite's current angle when entering target band
+  if (sim.angleSwept > 0.005) {
+    const startAng = -(sim.sweepStartTheta || 0);
+    const sweepAng = Math.min(sim.angleSwept, Math.PI * 2);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.65)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rPx, startAng, startAng - sweepAng, true);
+    ctx.stroke();
+  }
   ctx.restore();
 
   drawCanvasLabel(
@@ -223,6 +228,28 @@ function renderLesson3(ctx, cx, cy, kmPerPx, sim) {
   const rKm = R_EARTH + alt;
   const rPx = rKm / kmPerPx;
   const earthPx = R_EARTH / kmPerPx;
+  const geoPx = (R_EARTH + GEO_ALT_KM) / kmPerPx;
+
+  // Highlighted ±45° GEO station corridor rotating with the red Ground Pin
+  const lonDiff = Math.abs(signedAngleDiffDeg(sim.theta, sim.earthAngle));
+  const aligned = lonDiff <= 45;
+  const wedgeStart = -(sim.earthAngle + (45 * Math.PI) / 180);
+  const wedgeEnd = -(sim.earthAngle - (45 * Math.PI) / 180);
+  ctx.save();
+  ctx.fillStyle = aligned ? 'rgba(34, 197, 94, 0.11)' : 'rgba(34, 197, 94, 0.06)';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, geoPx, wedgeStart, wedgeEnd, false);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = aligned ? 'rgba(34, 197, 94, 0.78)' : 'rgba(34, 197, 94, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  ctx.arc(cx, cy, geoPx, wedgeStart, wedgeEnd, false);
+  ctx.stroke();
+  ctx.restore();
 
   ctx.save();
   ctx.strokeStyle = '#38bdf8';
@@ -263,8 +290,13 @@ function renderLesson3(ctx, cx, cy, kmPerPx, sim) {
   ctx.fill();
   ctx.restore();
 
-  const locked = Math.abs(alt - GEO_ALT_KM) <= 400;
-  drawSatelliteMarker(ctx, sx, sy, locked ? `${Math.round(alt).toLocaleString()} km (GEO Lock)` : `${Math.round(alt).toLocaleString()} km`);
+  const atGeo = Math.abs(alt - GEO_ALT_KM) <= 400;
+  const satLabel = atGeo
+    ? aligned
+      ? `${Math.round(alt).toLocaleString()} km (GEO Lock ✓)`
+      : `${Math.round(alt).toLocaleString()} km (${Math.round(lonDiff)}° Off-Pin)`
+    : `${Math.round(alt).toLocaleString()} km`;
+  drawSatelliteMarker(ctx, sx, sy, satLabel);
 }
 
 function meanToTrue(M, e) {
@@ -276,7 +308,7 @@ function meanToTrue(M, e) {
 }
 
 function renderLesson4(ctx, cx, cy, kmPerPx, sim) {
-  const rp = R_EARTH + 400;
+  const rp = R_EARTH + 345;
   const vp = sim.params.perigeeSpeed;
   const orbit = orbitFromState2D([rp, 0], [0, vp]);
   const { pts, closed } = sampleOrbitPoints2D(orbit, 200);
@@ -305,10 +337,10 @@ function renderLesson4(ctx, cx, cy, kmPerPx, sim) {
   drawOrbitPath2D(ctx, pts, cx, cy, kmPerPx, { color: '#38bdf8', width: 2.2, closed });
 
   const [px, py] = worldToScreen2D([rp, 0], cx, cy, kmPerPx);
-  drawCanvasLabel(ctx, 'P (Perigee)', px + 6, py + 12, '#86efac');
+  drawCanvasLabel(ctx, 'P (345 km)', px + 6, py + 12, '#86efac');
   if (Number.isFinite(orbit.ra)) {
     const [ax, ay] = worldToScreen2D([-orbit.ra, 0], cx, cy, kmPerPx);
-    drawCanvasLabel(ctx, 'A (Apogee)', ax - 6, ay - 8, '#fde68a', 'right');
+    drawCanvasLabel(ctx, `A (${Math.round(orbit.ha).toLocaleString()} km)`, ax - 6, ay - 8, '#fde68a', 'right');
   }
 
   const st = closed

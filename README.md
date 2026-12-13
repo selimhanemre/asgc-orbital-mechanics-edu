@@ -8,8 +8,8 @@ An interactive, zero-dependency static web application teaching orbital mechanic
   - **M2 — Ellipses & Transfers:** Apogee/perigee & eccentricity, impulsive burns with dashed ghost-orbit previews, and two-burn Hohmann transfers.
   - **M3 — Orbital Planes & Specialized Orbits:** Tilted inclination & altitude, Sun-Synchronous Orbits (SSO $J_2$ drift), and tilted eccentric Molniya (HEO) orbits.
   - **M4 — Launch Mechanics & $\Delta v$ Planning:** Equatorial gravity-turn ascent on spinning Earth, global launch latitude/azimuth & apogee $\Delta v$ budgeting, and launch windows.
-  - **M5 — Launch Missions (5 Standalone Sub-Lessons):** Hurricane Watch (GEO), Rapid Disaster Mapping (SSO), Arctic Polar Broadband (Molniya), Global Navigation Mesh (MEO), and Space Station Crew Rendezvous (LEO with ISS tracking).
-- **Interactive Learning UX:** 3–5 slide intro carousel popup per lesson, side-by-side Lesson Explanation & Physics/Math panel at the bottom, dynamic per-lesson legends, and `localStorage` progress tracking.
+  - **M5 — Launch Missions (5 Standalone Sub-Lessons by Difficulty):** Rapid Disaster Mapping (SSO), Global Navigation Mesh (MEO), Space Station Crew Rendezvous (LEO with ISS window tracking), Hurricane Watch Over Gulf of Mexico (GEO), and Arctic Broadband (Molniya US/Russia).
+- **Interactive Learning UX:** Workspace-scoped Welcome Guide & 3–5 slide lesson carousel (leaving the left lesson sidebar uncovered), side-by-side Lesson Explanation & Physics/Math panel at the bottom, dynamic per-lesson legends, and `localStorage` progress tracking.
 
 ## Running Locally & Testing
 Run unit tests with Node 22:

@@ -7,6 +7,7 @@ import {
   T_SIDEREAL,
 } from './constants.js';
 import {
+  signedAngleDiffDeg,
   circularSpeed,
   classifyInclination,
   classifyOrbitRegime,
@@ -16,9 +17,13 @@ import {
   coverageFootprint,
   escapeSpeed,
   formatDuration,
+  formatLatDeg,
   gravityAccelMps2,
   gravityFractionSurface,
   hohmannDeltaV,
+  isGeoGulfAligned,
+  isGeoLockedOrbit,
+  isMolniyaUsRussiaAligned,
   j2NodalDriftDegPerDay,
   launchInclinationDeg,
   launchPlaneErrorDeg,
@@ -28,7 +33,9 @@ import {
   orbitalPeriod,
   planeAngleDiffDeg,
   planeChangeDeltaV,
+  predictApogeeSubpoints,
   stateFromElements2D,
+  subsatelliteLatLon,
 } from './physics.js';
 import { LESSON_SLIDES } from './slides.js';
 
@@ -85,7 +92,7 @@ function missionControls(lessonId) {
   }
   base.push(
     { type: 'button', action: 'missionLaunch', label: 'Launch Rocket', variant: 'primary', showWhen: 'prelaunch' },
-    { type: 'range', key: 'plannedDv', label: 'Planned Δv', min: -2.5, max: 3.0, step: 0.02, unit: 'km/s', showWhen: 'inorbit' },
+    { type: 'range', key: 'plannedDv', label: 'Planned Δv', min: -2.5, max: 3.0, step: 0.01, unit: 'km/s', showWhen: 'inorbit' },
     { type: 'range', key: 'deltaInc', label: 'Plane Δi', min: -60, max: 60, step: 0.2, unit: '°', showWhen: 'inorbit' },
     { type: 'button', action: 'missionWarpApsis', label: 'Warp to Apsis', variant: 'secondary', showWhen: 'inorbit' },
     { type: 'button', action: 'missionFireBurn', label: 'Fire Burn', variant: 'primary', showWhen: 'inorbit' },
@@ -97,6 +104,7 @@ function missionControls(lessonId) {
 function missionTelemetry(lessonId, sim) {
   const brief = MISSION_BRIEFS[lessonId];
   const m = sim.mission;
+  const earthRotDeg = (sim.earthAngle * 180) / Math.PI;
   if (!m.launched) {
     const site = LAUNCH_SITES.find((s) => s.id === sim.params.siteId) || LAUNCH_SITES[0];
     const inc = launchInclinationDeg(site.latDeg, sim.params.azimuth);
@@ -107,7 +115,6 @@ function missionTelemetry(lessonId, sim) {
       { label: 'Est. Launch Δv', value: `${estLaunch.toFixed(2)} / ${brief.maxTotalDv.toFixed(2)} km/s` },
     ];
     if (brief.requiresWindow) {
-      const earthRotDeg = (sim.earthAngle * 180) / Math.PI;
       const err = launchPlaneErrorDeg(site.latDeg, site.lonDeg + earthRotDeg, sim.params.azimuth, 51.6, 0);
       pills.push({ label: 'Window Error', value: err <= 2.5 ? `${err.toFixed(1)}° (OPEN)` : `${err.toFixed(1)}° (WAIT)` });
     } else {
@@ -124,6 +131,21 @@ function missionTelemetry(lessonId, sim) {
   if (brief.requiresWindow) {
     const err = planeAngleDiffDeg(m.incDeg, m.raanDeg, 51.6, 0);
     pills.push({ label: 'Plane Error', value: `${err.toFixed(1)}°` });
+  } else if (brief.targetLonMin !== undefined) {
+    const sub = subsatelliteLatLon(m.sat.pos, m.incDeg, m.raanDeg, earthRotDeg);
+    const locked = isGeoLockedOrbit(orbit, m.incDeg);
+    const okGulf = locked && isGeoGulfAligned(sub.lonDeg);
+    pills.push({
+      label: 'Sub-Lon (Gulf)',
+      value: `${sub.lonDeg >= 0 ? `${sub.lonDeg.toFixed(0)}°E` : `${Math.abs(sub.lonDeg).toFixed(0)}°W`}${okGulf ? ' ✓' : ''}`,
+    });
+  } else if (brief.russiaLonRange) {
+    const pred = predictApogeeSubpoints(m.sat.pos, m.sat.vel, m.incDeg, m.raanDeg, earthRotDeg);
+    const okUsRu = pred && isMolniyaUsRussiaAligned(pred);
+    pills.push({
+      label: 'Apogees (US/RU)',
+      value: pred ? `${formatLatDeg(pred.apogeeLatDeg, 0)}${okUsRu ? ' ✓' : ''}` : 'Escape',
+    });
   }
   return pills;
 }
@@ -142,10 +164,21 @@ function missionMath(lessonId, sim) {
   }
   const orbit = orbitFromState2D(m.sat.pos, m.sat.vel);
   const vc = circularSpeed(orbit.r);
+  const earthRotDeg = (sim.earthAngle * 180) / Math.PI;
+  let extra = `<strong>Δv spent:</strong> ${m.totalDv.toFixed(2)} / ${brief.maxTotalDv.toFixed(2)} km/s (μ = 398,600.44 km³/s²)`;
+  if (brief.targetLonMin !== undefined) {
+    const sub = subsatelliteLatLon(m.sat.pos, m.incDeg, m.raanDeg, earthRotDeg);
+    extra = `<strong>Station Lon:</strong> ${sub.lonDeg.toFixed(1)}° (Target: −105° to −75° Gulf) · <strong>Δv:</strong> ${m.totalDv.toFixed(2)} km/s`;
+  } else if (brief.russiaLonRange) {
+    const pred = predictApogeeSubpoints(m.sat.pos, m.sat.vel, m.incDeg, m.raanDeg, earthRotDeg);
+    if (pred) {
+      extra = `<strong>Apogee Lat:</strong> ${formatLatDeg(pred.apogeeLatDeg, 1)} · <strong>A₁/A₂ Lon:</strong> ${pred.lon1Deg.toFixed(0)}° / ${pred.lon2Deg.toFixed(0)}° (US & RU)`;
+    }
+  }
   return `
     <p><strong>Live orbit:</strong> a = ${Number.isFinite(orbit.a) ? Math.round(orbit.a).toLocaleString() : '∞'} km · v = ${orbit.v.toFixed(2)} km/s (v<sub>c</sub> = ${vc.toFixed(2)} km/s)</p>
     <p><strong>Period:</strong> ${formatDuration(orbit.period)} · <strong>Inclination:</strong> ${m.incDeg.toFixed(1)}°</p>
-    <p><strong>Δv spent:</strong> ${m.totalDv.toFixed(2)} / ${brief.maxTotalDv.toFixed(2)} km/s (μ = 398,600.44 km³/s²)</p>
+    <p>${extra}</p>
   `;
 }
 
@@ -260,11 +293,11 @@ export const LESSONS = [
     legend: [
       { kind: 'line', color: '#38bdf8', label: 'Satellite Orbit' },
       { kind: 'dot', color: '#ef4444', label: 'Ground Station' },
+      { kind: 'dashed', color: '#22c55e', label: 'GEO Slot (±45°)' },
       { kind: 'line', color: 'rgba(56, 189, 248, 0.5)', label: 'Coverage Cone' },
-      { kind: 'dashed', color: '#94a3b8', label: 'LEO / MEO / GEO Belts' },
     ],
     reading:
-      'Altitude defines a satellite’s mission: LEO (400 km) offers crisp detail and tiny lag; MEO (20,200 km GPS) sees huge regions over 12-hour laps; GEO (35,786 km) matches Earth’s 23h 56m spin to hover fixed over one spot! Test the presets and lock onto GEO above the red Ground Station.',
+      'Altitude defines a satellite’s mission: LEO (400 km) offers crisp detail and tiny lag; MEO (20,200 km) sees wide swaths; GEO (35,786 km) matches Earth’s spin! Use LEO or MEO to swing around to the red Ground Station, then switch to 35,786 km GEO inside the green ±45° corridor.',
     defaultParams: { altitude: 400 },
     controls: [
       { type: 'range', key: 'altitude', label: 'Orbit Altitude', min: 400, max: 40000, step: 100, unit: 'km' },
@@ -277,11 +310,12 @@ export const LESSONS = [
       const r = R_EARTH + alt;
       const T = orbitalPeriod(r);
       const cov = coverageFootprint(alt);
+      const offsetDeg = Math.round(signedAngleDiffDeg(sim.theta, sim.earthAngle));
       return [
         { label: 'Regime', value: classifyOrbitRegime(alt) },
         { label: 'Period', value: formatDuration(T) },
         { label: 'Signal Delay', value: `${cov.roundTripLatencyMs.toFixed(0)} ms` },
-        { label: 'Earth Visible', value: `${cov.earthCoveragePct.toFixed(1)}%` },
+        { label: 'Pin Offset', value: `${offsetDeg >= 0 ? `+${offsetDeg}` : offsetDeg}° (Goal ±45°)` },
       ];
     },
     getMath(sim) {
@@ -309,14 +343,14 @@ export const LESSONS = [
       { kind: 'dot', color: '#86efac', label: 'Perigee (P) / Apogee (A)' },
     ],
     reading:
-      'Orbits are ellipses with Earth at one focus. Speed peaks at Perigee (P) and slows at Apogee (A). Raise the Perigee Speed slider (at fixed 400 km perigee) to stretch Apogee out to 10,000 ± 400 km with eccentricity e ≥ 0.40.',
-    defaultParams: { perigeeSpeed: 7.67, showSweeps: false },
+      'Orbits are ellipses with Earth at one focus. Starting in a circular 345 km orbit (7.70 km/s), raise the Perigee Speed slider to stretch only Apogee (A) out to 10,000 ± 400 km with eccentricity e ≥ 0.40.',
+    defaultParams: { perigeeSpeed: 7.7, showSweeps: false },
     controls: [
-      { type: 'range', key: 'perigeeSpeed', label: 'Perigee Speed (400 km)', min: 7.56, max: 10.4, step: 0.02, unit: 'km/s' },
+      { type: 'range', key: 'perigeeSpeed', label: 'Perigee Speed (345 km)', min: 7.7, max: 10.4, step: 0.02, unit: 'km/s' },
       { type: 'toggle', key: 'showSweeps', label: 'Show Equal-Area Sweeps' },
     ],
     getTelemetry(sim) {
-      const rp = R_EARTH + 400;
+      const rp = R_EARTH + 345;
       const orbit = orbitFromState2D([rp, 0], [0, sim.params.perigeeSpeed]);
       return [
         { label: 'Live Speed', value: `${(sim.ellip4Speed || sim.params.perigeeSpeed).toFixed(2)} km/s` },
@@ -326,11 +360,11 @@ export const LESSONS = [
       ];
     },
     getMath(sim) {
-      const rp = R_EARTH + 400;
+      const rp = R_EARTH + 345;
       const orbit = orbitFromState2D([rp, 0], [0, sim.params.perigeeSpeed]);
       const va = Number.isFinite(orbit.ra) ? (rp * sim.params.perigeeSpeed) / orbit.ra : 0;
       return `
-        <p><strong>Semi-major axis:</strong> a = (r<sub>p</sub> + r<sub>a</sub>)/2 = ${Number.isFinite(orbit.a) ? Math.round(orbit.a).toLocaleString() : '∞'} km</p>
+        <p><strong>Starting circle (345 km):</strong> v<sub>c</sub> = √(μ/r<sub>p</sub>) = <strong>7.70 km/s</strong> · a = (r<sub>p</sub> + r<sub>a</sub>)/2 = ${Number.isFinite(orbit.a) ? Math.round(orbit.a).toLocaleString() : '∞'} km</p>
         <p><strong>Eccentricity:</strong> e = (r<sub>a</sub> − r<sub>p</sub>)/(r<sub>a</sub> + r<sub>p</sub>) = <strong>${orbit.e.toFixed(3)}</strong></p>
         <p><strong>Angular momentum:</strong> r<sub>p</sub>v<sub>p</sub> = r<sub>a</sub>v<sub>a</sub> → v<sub>apogee</sub> = <strong>${va.toFixed(2)} km/s</strong></p>
       `;
@@ -717,37 +751,45 @@ export const LESSONS = [
       `;
     },
   },
-  // Module 5: 5 Standalone Launch Missions (L13-L17)
+  // Module 5: 5 Standalone Launch Missions (L13-L17, ordered by difficulty)
   ...[13, 14, 15, 16, 17].map((lessonId) => {
     const brief = MISSION_BRIEFS[lessonId];
     const shortLabels = {
-      13: '13. Hurricane Watch (GEO)',
-      14: '14. Disaster Mapping (SSO)',
-      15: '15. Arctic Broadband (Molniya)',
-      16: '16. Navigation Mesh (MEO)',
-      17: '17. Station Rendezvous (LEO)',
+      13: '13. Disaster Mapping (SSO)',
+      14: '14. Navigation Mesh (MEO)',
+      15: '15. Station Rendezvous (LEO)',
+      16: '16. Hurricane Watch (GEO)',
+      17: '17. Arctic Broadband (Molniya)',
     };
+    const legend = brief.requiresWindow
+      ? [
+          { kind: 'line', color: '#38bdf8', label: 'Orbit & Past Track' },
+          { kind: 'dashed', color: '#22c55e', label: 'ISS Target Plane' },
+          { kind: 'dot', color: '#22c55e', label: 'ISS Space Station' },
+          { kind: 'dashed', color: '#fbbf24', label: 'Planned Burn Ghost' },
+        ]
+      : brief.targetLonMin !== undefined || brief.russiaLonRange
+        ? [
+            { kind: 'line', color: '#38bdf8', label: 'Orbit & Past Track' },
+            { kind: 'dashed', color: '#22c55e', label: 'Target Coverage Zone' },
+            { kind: 'dot', color: '#fbbf24', label: 'Predicted Apogee (A*)' },
+            { kind: 'dashed', color: '#fbbf24', label: 'Planned Burn Ghost' },
+          ]
+        : [
+            { kind: 'line', color: '#38bdf8', label: 'Orbit & Past Track' },
+            { kind: 'dashed', color: '#fbbf24', label: 'Planned Burn Ghost' },
+            { kind: 'arrow', color: '#fb923c', label: 'Launch Azimuth (β)' },
+          ];
     return {
       id: lessonId,
       moduleId: 5,
       shortTitle: shortLabels[lessonId],
       title: `L${lessonId}: ${brief.title}`,
       viewType: 'globe',
-      warps: [600, 3600, 14400],
-      defaultWarp: 3600,
+      warps: [60, 600, 3600, 14400],
+      defaultWarp: 600,
       slides: LESSON_SLIDES[lessonId],
-      legend: brief.requiresWindow
-        ? [
-            { kind: 'line', color: '#38bdf8', label: 'Your Orbit & Track' },
-            { kind: 'dashed', color: '#22c55e', label: 'ISS Target Plane' },
-            { kind: 'dot', color: '#22c55e', label: 'ISS Space Station' },
-            { kind: 'dashed', color: '#fbbf24', label: 'Planned Burn Ghost' },
-          ]
-        : [
-            { kind: 'line', color: '#38bdf8', label: 'Your Orbit & Track' },
-            { kind: 'dashed', color: '#fbbf24', label: 'Planned Burn Ghost' },
-            { kind: 'arrow', color: '#fb923c', label: 'Launch Azimuth (β)' },
-          ],
+      legend,
       reading: brief.summary,
       defaultParams: {
         siteId: brief.defaultSite,
@@ -769,7 +811,7 @@ export function createInitialSimState(lessonId) {
   const params = { ...lesson.defaultParams };
   const sat5 = stateFromElements2D((R_EARTH + 400 + R_EARTH + 8000) / 2, (8000 - 400) / (8000 + 400 + 2 * R_EARTH), 0, 0);
   const sat6 = stateFromElements2D(R_EARTH + 400, 0, 0, 0);
-  const site12 = LAUNCH_SITES.find((s) => s.id === (params.siteId || 'kourou')) || LAUNCH_SITES[0];
+  const siteM = LAUNCH_SITES.find((s) => s.id === (params.siteId || 'kourou')) || LAUNCH_SITES[0];
 
   return {
     lessonId: lesson.id,
@@ -777,7 +819,8 @@ export function createInitialSimState(lessonId) {
     simTime: 0,
     warp: lesson.defaultWarp,
     params,
-    theta: 0,
+    theta: lesson.id === 3 ? Math.PI : 0,
+    sweepStartTheta: 0,
     issTheta: 0.4,
     refTheta: 0,
     earthAngle: 0,
@@ -785,7 +828,7 @@ export function createInitialSimState(lessonId) {
     observeTimeSec: 0,
     maxLatObserved: 0,
     ellip4Angle: 0,
-    ellip4Speed: 7.67,
+    ellip4Speed: 7.7,
     cannon: {
       launched: false,
       pos: [R_EARTH + 2000, 0],
@@ -809,8 +852,8 @@ export function createInitialSimState(lessonId) {
     mission: {
       launched: false,
       sat: { pos: [R_EARTH + (params.parkingAlt || 200), 0], vel: [0, circularSpeed(R_EARTH + (params.parkingAlt || 200))], trail: [] },
-      incDeg: launchInclinationDeg(site12.latDeg, params.azimuth || 90),
-      raanDeg: computeAscNodeFromLaunch(site12.latDeg, site12.lonDeg, params.azimuth || 90),
+      incDeg: launchInclinationDeg(siteM.latDeg, params.azimuth || 90),
+      raanDeg: computeAscNodeFromLaunch(siteM.latDeg, siteM.lonDeg, params.azimuth || 90),
       totalDv: 0,
       burnCount: 0,
       stableTimeSec: 0,

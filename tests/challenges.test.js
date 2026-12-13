@@ -46,15 +46,19 @@ test('M1-M2 (L1-L6) challenges pass when physical targets are reached', () => {
   s2.angleSwept = Math.PI + 0.1;
   assert.equal(evaluateChallenge(2, s2).passed, true);
 
-  // L3 (Orbit Regimes: GEO lock)
+  // L3 (Orbit Regimes: GEO lock requires being within +-45 deg of Ground Station)
   const s3 = createInitialSimState(3);
   s3.params.altitude = GEO_ALT_KM;
   s3.observeTimeSec = 3.1;
+  assert.equal(evaluateChallenge(3, s3).passed, false); // initially offset by 180 deg!
+  s3.theta = 0.4; // ~23 deg off Pin (< 45 deg)
   assert.equal(evaluateChallenge(3, s3).passed, true);
 
-  // L4
+  // L4 (345 km clean 7.70 km/s circular base; 9.17 km/s hits 10,000 km apogee)
   const s4 = createInitialSimState(4);
-  s4.params.perigeeSpeed = 9.12;
+  s4.params.perigeeSpeed = 7.7;
+  assert.equal(evaluateChallenge(4, s4).passed, false);
+  s4.params.perigeeSpeed = 9.17;
   assert.equal(evaluateChallenge(4, s4).passed, true);
 
   // L5
@@ -136,84 +140,96 @@ test('M3-M4 (L7-L12) challenges pass when physical targets are reached', () => {
   assert.equal(evaluateChallenge(12, s12).passed, true);
 });
 
-test('M5 (L13-L17) all 5 standalone Launch Missions are solvable within Δv caps', () => {
-  // L13: Hurricane Watch (GEO)
+test('M5 (L13-L17) ordered Launch Missions enforce Difficulty, Gulf GEO, and US/Russia Molniya specs', () => {
+  // L13: Disaster Mapping (SSO - 0 post-launch burns)
   const m13 = createInitialSimState(13);
-  const geo = stateFromElements2D(R_EARTH + GEO_ALT_KM, 0, 0, 0);
-  const h13 = hohmannDeltaV(R_EARTH + 200, R_EARTH + GEO_ALT_KM);
-  const launch13 = circularSpeed(R_EARTH + 200) + 1.5 - launchSpinAssist(5.2, 90);
-  const burn2Comb = combinedBurnDeltaV(1.597, 3.075, 5.2);
-  m13.mission = {
-    launched: true,
-    sat: { pos: geo.pos, vel: geo.vel, trail: [] },
-    incDeg: 0,
-    raanDeg: 0,
-    totalDv: launch13 + h13.dv1 + burn2Comb,
-    burnCount: 2,
-    stableTimeSec: 3.1,
-  };
-  assert.equal(evaluateChallenge(13, m13).passed, true);
-
-  // L14: Disaster Mapping (SSO)
-  const m14 = createInitialSimState(14);
   const sso = stateFromElements2D(R_EARTH + 550, 0, 0, 0);
-  const launch14 = circularSpeed(R_EARTH + 550) + 1.5 - launchSpinAssist(34.7, 189.3);
-  m14.mission = {
+  const launch13 = circularSpeed(R_EARTH + 550) + 1.5 - launchSpinAssist(34.7, 189.3);
+  m13.mission = {
     launched: true,
     sat: { pos: sso.pos, vel: sso.vel, trail: [] },
     incDeg: launchInclinationDeg(34.7, 189.3),
     raanDeg: 0,
-    totalDv: launch14,
+    totalDv: launch13,
     burnCount: 0,
     stableTimeSec: 3.1,
   };
-  assert.equal(evaluateChallenge(14, m14).passed, true);
+  assert.equal(evaluateChallenge(13, m13).passed, true);
 
-  // L15: Arctic Broadband (Molniya from Kodiak, β ≈ 56.2° NE)
-  const m15 = createInitialSimState(15);
-  const aMol = (R_EARTH + 550 + R_EARTH + 39870) / 2;
-  const eMol = (39870 - 550) / (39870 + 550 + 2 * R_EARTH);
-  const mol = stateFromElements2D(aMol, eMol, 0, 0);
-  const launch15 = circularSpeed(R_EARTH + 550) + 1.5 - launchSpinAssist(57.4, 56.2);
-  m15.mission = {
-    launched: true,
-    sat: { pos: mol.pos, vel: mol.vel, trail: [] },
-    incDeg: launchInclinationDeg(57.4, 56.2),
-    raanDeg: 0,
-    totalDv: launch15 + 2.43,
-    burnCount: 1,
-    stableTimeSec: 3.1,
-  };
-  assert.equal(evaluateChallenge(15, m15).passed, true);
-
-  // L16: Navigation Mesh (MEO from Kennedy, β ≈ 40.7° NE)
-  const m16 = createInitialSimState(16);
+  // L14: Navigation Mesh (MEO - 2-burn Hohmann)
+  const m14 = createInitialSimState(14);
   const meo = stateFromElements2D(R_EARTH + 20200, 0, 0, 0);
-  const h16 = hohmannDeltaV(R_EARTH + 200, R_EARTH + 20200);
-  const launch16 = circularSpeed(R_EARTH + 200) + 1.5 - launchSpinAssist(28.5, 40.7);
-  m16.mission = {
+  const h14 = hohmannDeltaV(R_EARTH + 200, R_EARTH + 20200);
+  const launch14 = circularSpeed(R_EARTH + 200) + 1.5 - launchSpinAssist(28.5, 40.7);
+  m14.mission = {
     launched: true,
     sat: { pos: meo.pos, vel: meo.vel, trail: [] },
     incDeg: launchInclinationDeg(28.5, 40.7),
     raanDeg: 0,
-    totalDv: launch16 + h16.totalDv,
+    totalDv: launch14 + h14.totalDv,
+    burnCount: 2,
+    stableTimeSec: 3.1,
+  };
+  assert.equal(evaluateChallenge(14, m14).passed, true);
+
+  // L15: Space Station Crew Rendezvous (400 km LEO, 51.6 deg, aligned launch window)
+  const m15 = createInitialSimState(15);
+  const iss = stateFromElements2D(R_EARTH + 400, 0, 0, 0);
+  const launch15 = circularSpeed(R_EARTH + 400) + 1.5 - launchSpinAssist(28.5, 45);
+  m15.mission = {
+    launched: true,
+    sat: { pos: iss.pos, vel: iss.vel, trail: [] },
+    incDeg: launchInclinationDeg(28.5, 45),
+    raanDeg: 0.8,
+    totalDv: launch15,
+    burnCount: 0,
+    stableTimeSec: 3.1,
+  };
+  assert.equal(evaluateChallenge(15, m15).passed, true);
+
+  // L16: Hurricane Watch (GEO stationary over Gulf of Mexico: -105 to -75 deg)
+  const m16 = createInitialSimState(16);
+  const geoGulf = stateFromElements2D(R_EARTH + GEO_ALT_KM, 0, 0, -Math.PI / 2); // -90 deg W when raan=0, earthAngle=0
+  const h16 = hohmannDeltaV(R_EARTH + 200, R_EARTH + GEO_ALT_KM);
+  const launch16 = circularSpeed(R_EARTH + 200) + 1.5 - launchSpinAssist(5.2, 90);
+  const burn2Comb = combinedBurnDeltaV(1.597, 3.075, 5.2);
+  m16.mission = {
+    launched: true,
+    sat: { pos: geoGulf.pos, vel: geoGulf.vel, trail: [] },
+    incDeg: 0,
+    raanDeg: 0,
+    totalDv: launch16 + h16.dv1 + burn2Comb,
     burnCount: 2,
     stableTimeSec: 3.1,
   };
   assert.equal(evaluateChallenge(16, m16).passed, true);
 
-  // L17: Space Station Crew Rendezvous (400 km LEO, 51.6°, aligned launch window)
+  // Off-Gulf GEO (at 0 deg lon) must fail L16
+  const geoWrong = stateFromElements2D(R_EARTH + GEO_ALT_KM, 0, 0, 0);
+  m16.mission.sat.pos = geoWrong.pos;
+  m16.mission.sat.vel = geoWrong.vel;
+  assert.equal(evaluateChallenge(16, m16).passed, false);
+
+  // L17: Arctic Broadband (Molniya 12h alternating US & Russia with Northern apogee)
   const m17 = createInitialSimState(17);
-  const iss = stateFromElements2D(R_EARTH + 400, 0, 0, 0);
-  const launch17 = circularSpeed(R_EARTH + 400) + 1.5 - launchSpinAssist(28.5, 45);
+  const aMol = (R_EARTH + 550 + R_EARTH + 39870) / 2;
+  const eMol = (39870 - 550) / (39870 + 550 + 2 * R_EARTH);
+  const molGood = stateFromElements2D(aMol, eMol, (270 * Math.PI) / 180, 0);
+  const launch17 = circularSpeed(R_EARTH + 550) + 1.5 - launchSpinAssist(45.6, 39.8);
   m17.mission = {
     launched: true,
-    sat: { pos: iss.pos, vel: iss.vel, trail: [] },
-    incDeg: launchInclinationDeg(28.5, 45),
-    raanDeg: 0.8,
-    totalDv: launch17,
-    burnCount: 0,
+    sat: { pos: molGood.pos, vel: molGood.vel, trail: [] },
+    incDeg: launchInclinationDeg(45.6, 39.8),
+    raanDeg: 90,
+    totalDv: launch17 + 2.43,
+    burnCount: 1,
     stableTimeSec: 3.1,
   };
   assert.equal(evaluateChallenge(17, m17).passed, true);
+
+  // Southern apogee (omega=90 deg) must fail L17
+  const molSouth = stateFromElements2D(aMol, eMol, (90 * Math.PI) / 180, 0);
+  m17.mission.sat.pos = molSouth.pos;
+  m17.mission.sat.vel = molSouth.vel;
+  assert.equal(evaluateChallenge(17, m17).passed, false);
 });

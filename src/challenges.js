@@ -1,12 +1,69 @@
 import { MISSION_BRIEFS, R_EARTH, T_SIDEREAL } from './constants.js';
 import {
   computeEquatorialLaunchOutcome,
+  formatLatDeg,
+  isGeoGulfAligned,
+  isMolniyaUsRussiaAligned,
   j2NodalDriftDegPerDay,
   molniyaNorthernDwellPct,
   orbitFromState2D,
   orbitalPeriod,
   planeAngleDiffDeg,
+  predictApogeeSubpoints,
+  signedAngleDiffDeg,
+  subsatelliteLatLon,
 } from './physics.js';
+
+export function evaluateMissionChecks(brief, sim) {
+  const m = sim.mission;
+  if (!m.launched) return null;
+  const orbit = orbitFromState2D(m.sat.pos, m.sat.vel);
+  const earthRotDeg = (sim.earthAngle * 180) / Math.PI;
+
+  const hpOk =
+    brief.mode === 'elliptical'
+      ? orbit.hp >= brief.targetHpMin
+      : orbit.hp >= brief.targetAltMin && orbit.hp <= brief.targetAltMax;
+  const haOk =
+    brief.mode === 'elliptical'
+      ? Number.isFinite(orbit.ha) && orbit.ha >= brief.targetHaMin
+      : Number.isFinite(orbit.ha) && orbit.ha >= brief.targetAltMin && orbit.ha <= brief.targetAltMax;
+  const eccOk =
+    brief.mode === 'elliptical' ? orbit.e >= brief.minEcc && orbit.e < 1.0 : orbit.e <= brief.maxEcc;
+  const incOk = m.incDeg >= brief.targetIncMin && m.incDeg <= brief.targetIncMax;
+  const dvOk = m.totalDv <= brief.maxTotalDv;
+
+  const windowErr = brief.requiresWindow
+    ? planeAngleDiffDeg(m.incDeg, m.raanDeg, 51.6, brief.targetRaanDeg)
+    : 0;
+  const winOk = !brief.requiresWindow || windowErr <= brief.maxPlaneErrorDeg;
+
+  let locOk = true;
+  let locLabel = '';
+  if (brief.targetLonMin !== undefined) {
+    const sub = subsatelliteLatLon(m.sat.pos, m.incDeg, m.raanDeg, earthRotDeg);
+    locOk = isGeoGulfAligned(sub.lonDeg);
+    locLabel = `Gulf (${sub.lonDeg.toFixed(0)}°)`;
+  } else if (brief.russiaLonRange) {
+    const pred = predictApogeeSubpoints(m.sat.pos, m.sat.vel, m.incDeg, m.raanDeg, earthRotDeg);
+    locOk = Boolean(pred && isMolniyaUsRussiaAligned(pred));
+    locLabel = pred ? `US/RU (${formatLatDeg(pred.apogeeLatDeg, 0)})` : 'US/RU';
+  }
+
+  return {
+    orbit,
+    hpOk,
+    haOk,
+    eccOk,
+    incOk,
+    dvOk,
+    winOk,
+    windowErr,
+    locOk,
+    locLabel,
+    allMet: hpOk && haOk && eccOk && incOk && dvOk && winOk && locOk,
+  };
+}
 
 /**
  * Evaluate simulation pass criteria for a given lesson (1..17).
@@ -75,20 +132,24 @@ export function evaluateChallenge(lessonId, sim) {
       const T = orbitalPeriod(r);
       const altOk = Math.abs(p.altitude - 35786) <= 400;
       const periodOk = Math.abs(T - T_SIDEREAL) <= 900;
-      const passed = altOk && periodOk && sim.observeTimeSec >= 3.0;
+      const lonDiff = signedAngleDiffDeg(sim.theta, sim.earthAngle);
+      const alignedOk = Math.abs(lonDiff) <= 45;
+      const passed = altOk && periodOk && alignedOk && sim.observeTimeSec >= 3.0;
       return {
         passed,
         statusText: passed
-          ? 'Challenge Complete ✓ Locked onto Geostationary Orbit!'
-          : altOk && periodOk
-            ? `GEO altitude matched — verifying Earth spin lock (${sim.observeTimeSec.toFixed(1)}/3.0s)`
-            : `Goal: Match GEO (35,786 ± 400 km, 23h 56m) — now ${Math.round(p.altitude).toLocaleString()} km`,
-        detailText: 'Use 3600× warp to confirm the satellite hovers fixed over the red Ground Pin.',
+          ? 'Challenge Complete ✓ Locked onto GEO over Ground Station!'
+          : altOk && periodOk && !alignedOk
+            ? `GEO altitude matched, but ${Math.round(Math.abs(lonDiff))}° from Ground Pin — drop lower or higher briefly to phase inside ±45°!`
+            : altOk && periodOk && alignedOk
+              ? `GEO slot aligned (${Math.round(Math.abs(lonDiff))}°) — verifying spin lock (${sim.observeTimeSec.toFixed(1)}/3.0s)`
+              : `Goal: Park in GEO (35,786 ± 400 km) inside ±45° above Ground Pin`,
+        detailText: 'Lower orbits move faster than Earth spin; higher orbits lag behind. Phase into the green ±45° wedge!',
       };
     }
 
     case 4: {
-      const rp = R_EARTH + 400;
+      const rp = R_EARTH + 345;
       const orbit = orbitFromState2D([rp, 0], [0, p.perigeeSpeed]);
       const valid =
         Number.isFinite(orbit.ha) &&
@@ -258,33 +319,15 @@ export function evaluateChallenge(lessonId, sim) {
           detailText: brief.hint,
         };
       }
-      const orbit = orbitFromState2D(m.sat.pos, m.sat.vel);
-      const hpOk =
-        brief.mode === 'elliptical'
-          ? orbit.hp >= brief.targetHpMin
-          : orbit.hp >= brief.targetAltMin && orbit.hp <= brief.targetAltMax;
-      const haOk =
-        brief.mode === 'elliptical'
-          ? Number.isFinite(orbit.ha) && orbit.ha >= brief.targetHaMin
-          : Number.isFinite(orbit.ha) && orbit.ha >= brief.targetAltMin && orbit.ha <= brief.targetAltMax;
-      const eccOk =
-        brief.mode === 'elliptical' ? orbit.e >= brief.minEcc && orbit.e < 1.0 : orbit.e <= brief.maxEcc;
-      const incOk = m.incDeg >= brief.targetIncMin && m.incDeg <= brief.targetIncMax;
-      const dvOk = m.totalDv <= brief.maxTotalDv;
-      const windowErr = brief.requiresWindow
-        ? planeAngleDiffDeg(m.incDeg, m.raanDeg, 51.6, brief.targetRaanDeg)
-        : 0;
-      const winOk = !brief.requiresWindow || windowErr <= brief.maxPlaneErrorDeg;
-
-      const allMet = hpOk && haOk && eccOk && incOk && dvOk && winOk;
-      const passed = allMet && m.stableTimeSec >= 3.0;
+      const status = evaluateMissionChecks(brief, sim);
+      const passed = status.allMet && m.stableTimeSec >= 3.0;
       return {
         passed,
         statusText: passed
           ? `Mission Complete ✓ ${brief.shortTitle} verified!`
-          : allMet
+          : status.allMet
             ? `All specs green — verifying orbital stability (${m.stableTimeSec.toFixed(1)}/3.0s)`
-            : `${brief.shortTitle}: hp=${Math.round(orbit.hp)} km, ha=${Number.isFinite(orbit.ha) ? Math.round(orbit.ha) : '∞'} km, e=${orbit.e.toFixed(2)}, i=${m.incDeg.toFixed(1)}°, Δv=${m.totalDv.toFixed(2)}/${brief.maxTotalDv.toFixed(2)}${brief.requiresWindow ? `, WinErr=${windowErr.toFixed(1)}°` : ''}`,
+            : `${brief.shortTitle}: hp=${Math.round(status.orbit.hp)} km, ha=${Number.isFinite(status.orbit.ha) ? Math.round(status.orbit.ha) : '∞'} km, e=${status.orbit.e.toFixed(2)}, i=${m.incDeg.toFixed(1)}°, Δv=${m.totalDv.toFixed(2)}/${brief.maxTotalDv.toFixed(2)}${brief.requiresWindow ? `, Win=${status.windowErr.toFixed(1)}°` : ''}${status.locLabel ? `, ${status.locLabel}${status.locOk ? ' ✓' : ''}` : ''}`,
         detailText: brief.hint,
       };
     }

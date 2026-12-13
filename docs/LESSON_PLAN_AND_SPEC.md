@@ -11,11 +11,11 @@
 
 ## 1. Curriculum Overview (17 Lessons, 5 Modules)
 
-1. **Module 1 — Circular Orbits (Top-Down 2D, 3 Lessons):** Circular gravity balance, orbit size vs. speed & period, and LEO/MEO/GEO regimes.
-2. **Module 2 — Ellipses & Transfers (Top-Down 2D, 3 Lessons):** Apogee/perigee & eccentricity, impulsive shaping burns with ghost previews, and Hohmann transfers.
-3. **Module 3 — Orbital Planes & Specialized Orbits (Tilted Side-View, 3 Lessons, 2 Sliders Each):** Inclination & altitude, Sun-Synchronous Orbits (SSO), and Molniya orbits (tilted L7-style ring + eccentricity).
+1. **Module 1 — Circular Orbits (Top-Down 2D, 3 Lessons):** Circular gravity balance, orbit size vs. speed & period, and LEO/MEO/GEO regimes with `±45°` GEO Ground Station alignment.
+2. **Module 2 — Ellipses & Transfers (Top-Down 2D, 3 Lessons):** Apogee/perigee & eccentricity (`345 km` clean `7.70 km/s` circular base), impulsive shaping burns with ghost previews, and Hohmann transfers.
+3. **Module 3 — Orbital Planes & Specialized Orbits (Tilted Side-View, 3 Lessons, 2 Sliders Each):** Inclination & altitude, Sun-Synchronous Orbits (SSO), and Molniya orbits (rotated around the screen Z-axis like L7 + one-sided apogee eccentricity).
 4. **Module 4 — Launch Mechanics & $\Delta v$ Planning (3 Lessons, Progressive Controls):** Equatorial launch & Earth's rotational momentum (`1 selector [2] + 2 sliders`), global launch sites & apogee $\Delta v$ planning (`1 selector [5] + 2 sliders`), and launch windows & plane alignment (`1 selector [5] + 3 sliders`).
-5. **Module 5 — Launch Missions (3D Globe + Ground Track, 5 Standalone Sub-Lessons):** Five end-to-end orbital launch & transfer missions across GEO, SSO, Molniya, MEO, and Space Station Rendezvous.
+5. **Module 5 — Launch Missions (3D Globe + Ground Track, 5 Standalone Sub-Lessons):** Progressive difficulty: SSO (direct insertion) → MEO (Hohmann) → LEO (launch window timing) → GEO over Gulf of Mexico → Molniya alternating US & Russia.
 
 ---
 
@@ -34,21 +34,20 @@
 |     3. LEO/MEO/GEO    |  [Dynamic Per-Lesson Legend]                                  |
 |  ...                  +---------------------------------------------------------------+
 |  M5: Launch Missions  |  L2: Orbit Size, Speed & Period           [Goal Status Pill]  |
-|    13. Hurricane GEO  |  +---------------------------+ +---------------------------+  |
-|    14. Disaster SSO   |  | Lesson Explanation        | | Physics & Math            |  |
-|    15. Arctic Molniya |  | Concise concept + prompt  | | v_c = √(μ/r), T = 2π√...  |  |
-|    16. Nav MEO        |  | referencing controls      | | μ = 398,600.44 km³/s²     |  |
-|    17. ISS Rendezvous |  +---------------------------+ +---------------------------+  |
+|    13. Disaster SSO   |  +---------------------------+ +---------------------------+  |
+|    14. Nav MEO        |  | Lesson Explanation        | | Physics & Math            |  |
+|    15. ISS Rendezvous |  | Concise concept + prompt  | | v_c = √(μ/r), T = 2π√...  |  |
+|    16. Hurricane GEO  |  | referencing controls      | | μ = 398,600.44 km³/s²     |  |
+|    17. Arctic Molniya |  +---------------------------+ +---------------------------+  |
 |                       |  [▶ Play] [↺ Reset] [Warp ▾]  [Tailored Controls] [Complete >]|
-|  [ Reset Progress ]   |                                                               |
+| [Welcome] [Reset]     |                                                               |
 +-----------------------+---------------------------------------------------------------+
 ```
 
 ### 2.2 Key UX & Rendering Specifications
-1. **Intro Lesson Carousel Popup (`<dialog>`):**
-   - Centered modal over the Main View containing **3–5 concise slides** per lesson (concepts, diagrams/formulas, and mission brief).
-   - Controls: **`×`** close button (top-right), **`Skip`** button (bottom-left), slide progress dots (bottom-center), and highlighted **`Next`** CTA (bottom-right, changing to **`Start Lesson`** on the final slide).
-   - Auto-opens on the **first visit** to each lesson (tracked in `localStorage` under `viewedIntros`), and can be reopened anytime via the top-right **`Lesson Slides`** button.
+1. **Workspace-Scoped Welcome Menu & Lesson Slides Carousel:**
+   - Both the first-launch **Welcome Guide** (`Welcome Guide` button in sidebar footer) and **Lesson Slides** carousel render centered inside the right `.workspace` column ONLY—keeping the left lesson navigation sidebar 100% uncovered and clickable.
+   - Slides contain **3–5 concise cards** per lesson with **`×`** close (top-right), **`Skip`** (bottom-left), slide dots, and **`Next` / `Start Lesson`** (bottom-right), auto-opening on first visit and reopenable via **`Lesson Slides`**.
 2. **Bottom-Panel Physics & Math Integration:**
    - Top-right `Show Math` floating overlay is removed; math now lives in a dedicated **Physics & Math** card on the right half of the bottom reading band beside **Lesson Explanation**—always visible and defining physical constants (such as $\mu = GM_\oplus = 398{,}600.44\text{ km}^3/\text{s}^2$ and surface gravity $g_0 = 9.81\text{ m/s}^2$) alongside live values.
 3. **Dynamic Per-Lesson Bottom-Left Legend:**
@@ -88,16 +87,16 @@
 - **L2 — Orbit Size, Speed & Period:**
   - *Intro Slides (4):* Why higher orbits move slower ($v_c = \sqrt{\mu/r}$); why circumference + slower speed compound period ($T = 2\pi\sqrt{r^3/\mu}$, Kepler's 3rd Law); diameter $D = 2r$; challenge goal.
   - *Controls (1 slider + 1 toggle):* `Orbit Altitude (300–36,000 km)`, `Show 400 km Pace Satellite`.
-  - *Pass Criteria:* Match $T = 12.0 \pm 0.25\text{ hours}$ and observe at least half an orbit (`angleSwept ≥ π`).
+  - *Pass Criteria:* Match $T = 12.0 \pm 0.25\text{ hours}$ and observe at least half an orbit (`angleSwept ≥ π`), with the green sweep anchored at the satellite's current angle upon entering the target band.
 - **L3 — Orbit Regimes: LEO, MEO & GEO:**
-  - *Intro Slides (4):* LEO (`160–2,000 km`, high detail, low latency, narrow footprint); MEO (`~20,200 km`, GPS 12-hr mesh); GEO (`35,786 km`, `23h 56m` lock); footprint cones & spin match.
+  - *Intro Slides (4):* LEO (`160–2,000 km`, high detail, low latency, narrow footprint); MEO (`~20,200 km`, GPS 12-hr mesh); GEO (`35,786 km`, `23h 56m` lock); orbital phasing into the `±45°` Ground Station corridor.
   - *Controls (1 slider + presets):* `Orbit Altitude (400–40,000 km)`, `LEO (400)` / `MEO (20,200)` / `GEO (35,786)` buttons.
-  - *Pass Criteria:* Achieve GEO lock (`35,786 ± 400 km`, period `23h 56m ± 15m`) and observe stationary alignment over the Ground Pin for 3 seconds.
+  - *Pass Criteria:* Achieve GEO lock (`35,786 ± 400 km`, period `23h 56m ± 15m`) while parked inside `±45°` longitude of the red Ground Pin for 3 seconds.
 
 ### Module 2: Ellipses & Transfers (Top-Down 2D)
 - **L4 — Apogee, Perigee & Eccentricity:**
   - *Intro Slides (4):* Earth at one focus; perigee vs. apogee; eccentricity $e$; Kepler's 2nd Law & angular momentum ($r_p v_p = r_a v_a$).
-  - *Controls (1 slider + 1 toggle):* `Perigee Speed (7.56–10.40 km/s)`, `Show Equal-Area Sweeps`.
+  - *Controls (1 slider + 1 toggle):* `Perigee Speed (7.70–10.40 km/s, default circular 7.70 km/s at 345 km)`, `Show Equal-Area Sweeps`.
   - *Pass Criteria:* Safe ellipse (`hp ≥ 200 km`), `Apogee = 10,000 ± 400 km`, `e ≥ 0.40`.
 - **L5 — Shaping Orbits with Burns:**
   - *Intro Slides (3):* Burns alter the *opposite* side of the orbit; prograde vs. retrograde; reading the dashed amber ghost preview.
@@ -137,10 +136,10 @@
   - *Controls (1 selector [5 options] + 3 sliders + 1 button):* `Launch Site` (5 sites, **default `Kodiak 57.4° N`**), `Wait / Scrub Clock (0.0–24.0 hrs)`, `Launch Azimuth β (0°–180°)`, `Insertion Altitude (250–800 km, default 600 km)`, `Launch Now`.
   - *Pass Criteria:* Launch into the fixed green `51.6°` Space Station plane (`Plane Error ≤ 2.0°`, `Plane Δv ≤ 0.25 km/s`) at `400 ± 50 km` altitude.
 
-### Module 5: Launch Missions (5 Standalone Sub-Lessons on 3D Globe + Ground Track)
-All M5 lessons share the 3D ECI Globe (showing real eccentricity + 3D ghost burn preview) + equirectangular Ground Track + live 4-item Mission Checklist:
-- **L13 — Mission 1: Hurricane & Weather Watch (GEO):** `35,786 ± 600 km` circular (`e ≤ 0.03`), `i ≤ 2.0°`, Cap `13.25 km/s`, stationary relative to Earth.
-- **L14 — Mission 2: Rapid Disaster Mapping (SSO):** `550 ± 100 km` circular (`e ≤ 0.02`), `i = 97.6° ± 1.2°`, Cap `9.50 km/s`.
-- **L15 — Mission 3: Arctic Polar Broadband (Molniya HEO):** `hp ≥ 500 km`, `ha ≥ 35,000 km`, `e ≥ 0.70`, `i = 63.4° ± 2.5°`, Cap `12.20 km/s` (eccentric loop visibly stretched in 3D).
-- **L16 — Mission 4: Global Navigation Mesh (MEO):** `20,200 ± 500 km` circular (`e ≤ 0.03`), `i = 55.0° ± 2.5°`, Cap `12.80 km/s`.
-- **L17 — Mission 5: Space Station Crew Rendezvous (LEO):** `400 ± 50 km` circular (`e ≤ 0.02`), `i = 51.6° ± 1.5°`, Launch Window Plane Error `≤ 2.5°` against the green **ISS Space Station indicator** orbiting on both the 3D globe and ground track, Cap `9.50 km/s`.
+### Module 5: Launch Missions (5 Standalone Sub-Lessons on 3D Globe + Ground Track, Ordered by Difficulty)
+All M5 lessons share the dynamically scaling 3D ECI Globe (Earth shrinks as orbits expand to MEO/GEO/Molniya; zero clipping; real eccentricity + 3D ghost burn preview), trailing-behind Ground Track map with live predicted apogee crosshairs (`A*`, `A₁/A₂`), and live Mission Checklist:
+- **L13 — Mission 1: Rapid Disaster Mapping (SSO):** `550 ± 100 km` circular (`e ≤ 0.02`), `i = 97.6° ± 1.2°`, Cap `9.50 km/s` (zero post-launch burns).
+- **L14 — Mission 2: Global Navigation Mesh (MEO):** `20,200 ± 500 km` circular (`e ≤ 0.03`), `i = 55.0° ± 2.5°`, Cap `12.80 km/s` (2-burn Hohmann).
+- **L15 — Mission 3: Space Station Crew Rendezvous (LEO):** `400 ± 50 km` circular (`e ≤ 0.02`), `i = 51.6° ± 1.5°`, Launch Window Plane Error `≤ 2.5°` against the green **ISS Space Station indicator**, Cap `9.50 km/s`.
+- **L16 — Mission 4: Hurricane Watch Over Gulf of Mexico (GEO):** `35,786 ± 600 km` circular (`e ≤ 0.03`), `i ≤ 2.0°`, timed Hohmann burn + apogee plane change so GEO locks over **Gulf of Mexico (`75°–105° W`)**, Cap `13.25 km/s`.
+- **L17 — Mission 5: Arctic Broadband Relay (Molniya HEO):** `hp ≥ 500 km`, `ha ≥ 35,000 km`, `e ≥ 0.70`, `i = 63.4° ± 2.5°`, fired over Southern Hemisphere so Northern apogees alternate over **Russia (`35°–150° E`) & US/North America (`55°–145° W`)**, Cap `12.20 km/s`.

@@ -554,3 +554,107 @@ export function getSiderealDaySec() {
 export function getEarthOmega() {
   return OMEGA_EARTH;
 }
+
+export function wrapLongitudeDeg(lonDeg) {
+  return ((((lonDeg + 180) % 360) + 360) % 360) - 180;
+}
+
+export function formatLatDeg(latDeg, decimals = 0) {
+  return `${Math.abs(latDeg).toFixed(decimals)}°${latDeg >= 0 ? 'N' : 'S'}`;
+}
+
+export function signedAngleDiffDeg(aRad, bRad) {
+  let diff = aRad - bRad;
+  while (diff > Math.PI) diff -= 2 * Math.PI;
+  while (diff < -Math.PI) diff += 2 * Math.PI;
+  return diff * RAD2DEG;
+}
+
+export function orbitalToEci(xOrb, yOrb, incDeg, raanDeg) {
+  const inc = incDeg * DEG2RAD;
+  const raan = raanDeg * DEG2RAD;
+  const cosO = Math.cos(raan);
+  const sinO = Math.sin(raan);
+  const cosI = Math.cos(inc);
+  const sinI = Math.sin(inc);
+  return [
+    xOrb * cosO - yOrb * sinO * cosI,
+    xOrb * sinO + yOrb * cosO * cosI,
+    yOrb * sinI,
+  ];
+}
+
+/**
+ * Exact argument u (radians) in the orbital plane for placing the satellite directly over launchpad (latDeg, lonEciDeg).
+ */
+export function computeLaunchArgInPlane(latDeg, lonEciDeg, incDeg, raanDeg) {
+  const phi = latDeg * DEG2RAD;
+  const lam = lonEciDeg * DEG2RAD;
+  const rx = Math.cos(phi) * Math.cos(lam);
+  const ry = Math.cos(phi) * Math.sin(lam);
+  const rz = Math.sin(phi);
+
+  const inc = incDeg * DEG2RAD;
+  const raan = raanDeg * DEG2RAD;
+  const cosO = Math.cos(raan);
+  const sinO = Math.sin(raan);
+  const cosI = Math.cos(inc);
+  const sinI = Math.sin(inc);
+
+  const dotN = rx * cosO + ry * sinO;
+  const dotM = rx * (-sinO * cosI) + ry * (cosO * cosI) + rz * sinI;
+  return Math.atan2(dotM, dotN);
+}
+
+export function subsatelliteLatLon(posKm, incDeg, raanDeg, earthRotDeg) {
+  const r = Math.hypot(posKm[0], posKm[1]) || 1;
+  const pt = orbitalToEci(posKm[0] / r, posKm[1] / r, incDeg, raanDeg);
+  const latDeg = Math.asin(clamp(pt[2], -1, 1)) * RAD2DEG;
+  const lonDeg = wrapLongitudeDeg(Math.atan2(pt[1], pt[0]) * RAD2DEG - earthRotDeg);
+  return { latDeg, lonDeg };
+}
+
+export function predictApogeeSubpoints(posKm, velKms, incDeg, raanDeg, earthRotDeg) {
+  const orbit = orbitFromState2D(posKm, velKms);
+  if (!Number.isFinite(orbit.a) || orbit.e >= 0.995 || orbit.a <= 0 || !Number.isFinite(orbit.period)) {
+    return null;
+  }
+  const uApogee = orbit.omega + Math.PI;
+  const M0 = meanAnomalyFromTrue(orbit.nu, orbit.e);
+  let dM = orbit.h >= 0 ? Math.PI - M0 : M0 - Math.PI;
+  while (dM < 0) dM += 2 * Math.PI;
+  while (dM >= 2 * Math.PI) dM -= 2 * Math.PI;
+  if (Math.abs(Math.abs(orbit.nu) - Math.PI) < 0.015) dM = 0;
+
+  const dtToApogeeSec = (dM / (2 * Math.PI)) * orbit.period;
+  const ptA = orbitalToEci(Math.cos(uApogee), Math.sin(uApogee), incDeg, raanDeg);
+  const apogeeLatDeg = Math.asin(clamp(ptA[2], -1, 1)) * RAD2DEG;
+  const lonEciA = Math.atan2(ptA[1], ptA[0]) * RAD2DEG;
+  const lon1Deg = wrapLongitudeDeg(lonEciA - earthRotDeg - (dtToApogeeSec / T_SIDEREAL) * 360);
+  const lon2Deg = wrapLongitudeDeg(
+    lonEciA - earthRotDeg - ((dtToApogeeSec + orbit.period) / T_SIDEREAL) * 360
+  );
+
+  return {
+    orbit,
+    apogeeLatDeg,
+    lon1Deg,
+    lon2Deg,
+    dtToApogeeSec,
+  };
+}
+
+export function isGeoGulfAligned(lonDeg) {
+  const w = wrapLongitudeDeg(lonDeg);
+  return w >= -105 && w <= -75;
+}
+
+export function isMolniyaUsRussiaAligned(apogeeInfo) {
+  if (!apogeeInfo || apogeeInfo.apogeeLatDeg < 35) return false;
+  const inUs = (lon) => lon >= -145 && lon <= -55;
+  const inRussia = (lon) => lon >= 35 && lon <= 150;
+  return (
+    (inUs(apogeeInfo.lon1Deg) && inRussia(apogeeInfo.lon2Deg)) ||
+    (inRussia(apogeeInfo.lon1Deg) && inUs(apogeeInfo.lon2Deg))
+  );
+}

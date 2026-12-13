@@ -5,6 +5,7 @@ const DEFAULT_PROGRESS = {
   completedLessons: [],
   activeLesson: 1,
   viewedIntros: [],
+  seenWelcome: false,
 };
 
 export function loadProgress() {
@@ -28,6 +29,7 @@ export function loadProgress() {
       completedLessons,
       activeLesson,
       viewedIntros,
+      seenWelcome: Boolean(parsed.seenWelcome),
     };
   } catch {
     return { ...DEFAULT_PROGRESS };

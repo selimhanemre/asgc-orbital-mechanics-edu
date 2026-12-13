@@ -1,4 +1,4 @@
-import { evaluateChallenge } from './challenges.js';
+import { evaluateChallenge, evaluateMissionChecks } from './challenges.js';
 import {
   GEO_ALT_KM,
   LAUNCH_SITES,
@@ -15,6 +15,7 @@ import {
   combinedBurnDeltaV,
   computeAscNodeFromLaunch,
   computeEquatorialLaunchOutcome,
+  computeLaunchArgInPlane,
   computeMissionBudget,
   isGeoLockedOrbit,
   launchInclinationDeg,
@@ -23,8 +24,8 @@ import {
   meanAnomalyFromTrue,
   orbitFromState2D,
   orbitalPeriod,
-  planeAngleDiffDeg,
   planeChangeDeltaV,
+  signedAngleDiffDeg,
   stateFromElements2D,
   stepGravity2D,
   trueAnomalyFromMean,
@@ -39,6 +40,7 @@ const dom = {
   lessonList: document.getElementById('lesson-list'),
   progressCount: document.getElementById('progress-count'),
   progressFill: document.getElementById('progress-fill'),
+  openWelcomeBtn: document.getElementById('open-welcome-btn'),
   openResetBtn: document.getElementById('open-reset-btn'),
   resetDialog: document.getElementById('reset-dialog'),
   canvas: document.getElementById('sim-canvas'),
@@ -56,7 +58,12 @@ const dom = {
   warpSelect: document.getElementById('warp-select'),
   lessonControls: document.getElementById('lesson-controls'),
   completeBtn: document.getElementById('complete-btn'),
-  introDialog: document.getElementById('intro-dialog'),
+  workspaceOverlay: document.getElementById('workspace-overlay'),
+  welcomePanel: document.getElementById('welcome-panel'),
+  welcomeCloseBtn: document.getElementById('welcome-close-btn'),
+  welcomeSkipBtn: document.getElementById('welcome-skip-btn'),
+  welcomeStartBtn: document.getElementById('welcome-start-btn'),
+  introPanel: document.getElementById('intro-panel'),
   introKicker: document.getElementById('intro-module-kicker'),
   introTitle: document.getElementById('intro-dialog-title'),
   introTrack: document.getElementById('intro-track'),
@@ -106,11 +113,18 @@ function advanceKeplerState(pos, vel, dtSec, incDeg = 0) {
 
 function warpSatToNextApsis(satObj) {
   const orbit = orbitFromState2D(satObj.pos, satObj.vel);
-  if (!Number.isFinite(orbit.a) || orbit.e < 0.005) return;
+  if (!Number.isFinite(orbit.a) || orbit.e < 0.005 || !Number.isFinite(orbit.period)) return 0;
   const nuTarget = orbit.nu >= -0.05 && orbit.nu < Math.PI - 0.05 ? Math.PI : 0;
+  const M0 = meanAnomalyFromTrue(orbit.nu, orbit.e);
+  const M1 = nuTarget === Math.PI ? Math.PI : 0;
+  let dM = orbit.h >= 0 ? M1 - M0 : M0 - M1;
+  while (dM <= 0) dM += 2 * Math.PI;
+  const dtCoast = (dM / (2 * Math.PI)) * orbit.period;
+
   const nextState = stateFromElements2D(orbit.a, orbit.e, orbit.omega, nuTarget, orbit.h >= 0);
   satObj.pos = nextState.pos;
   satObj.vel = nextState.vel;
+  return dtCoast;
 }
 
 function renderSidebar() {
@@ -318,6 +332,7 @@ function handleParamChange(lessonId, key, val) {
     if (key === 'altitude') {
       sim.observeTimeSec = 0;
       sim.angleSwept = 0;
+      sim.sweepStartTheta = sim.theta;
     }
   }
   if (lessonId === 7 && (key === 'inclination' || key === 'altitude')) {
@@ -337,7 +352,7 @@ function handleParamChange(lessonId, key, val) {
     }
     sim.launchedOrbit = null;
   }
-  if (lessonId === 17 && key === 'scrubHours') {
+  if (MISSION_BRIEFS[lessonId]?.requiresWindow && key === 'scrubHours') {
     sim.playing = false;
     updatePlayPauseLabel();
     sim.earthAngle = (val / 24) * 2 * Math.PI;
@@ -368,7 +383,9 @@ function handleAction(action) {
     sim.cannon.pastTrails = [];
     sim.cannon.trail = sim.cannon.launched ? [sim.cannon.pos] : [];
   } else if (action === 'warpApsis') {
-    warpSatToNextApsis(sim.sat);
+    const dtCoast = warpSatToNextApsis(sim.sat);
+    sim.simTime += dtCoast;
+    sim.earthAngle += OMEGA_EARTH * dtCoast;
   } else if (action === 'fireBurn') {
     const dv = sim.params.plannedDv || 0;
     if (Math.abs(dv) < 0.001) return;
@@ -389,8 +406,8 @@ function handleAction(action) {
     sim.observeTimeSec = 0;
     renderLessonControls();
   } else if (action === 'presetGeo') {
+    // Keep current orbital phase so students actually phase into the ±45° GEO slot
     sim.params.altitude = GEO_ALT_KM;
-    sim.theta = sim.earthAngle;
     sim.observeTimeSec = 0;
     renderLessonControls();
   } else if (action === 'launchEquator') {
@@ -445,9 +462,8 @@ function handleAction(action) {
     const assist = launchSpinAssist(site.latDeg, sim.params.azimuth);
     const inc = launchInclinationDeg(site.latDeg, sim.params.azimuth);
     const raan = computeAscNodeFromLaunch(site.latDeg, site.lonDeg + earthRotDeg, sim.params.azimuth);
-    // Align initial orbital phase to Earth longitude so GEO hovers right over launch meridian
-    const initNu = (site.lonDeg + earthRotDeg - raan) * (Math.PI / 180);
-    const initState = stateFromElements2D(parkR, 0, 0, initNu);
+    const initU = computeLaunchArgInPlane(site.latDeg, site.lonDeg + earthRotDeg, inc, raan);
+    const initState = stateFromElements2D(parkR, 0, 0, initU);
     sim.mission = {
       launched: true,
       sat: { pos: initState.pos, vel: initState.vel, trail: [] },
@@ -463,7 +479,9 @@ function handleAction(action) {
     updatePlayPauseLabel();
     renderLessonControls();
   } else if (action === 'missionWarpApsis') {
-    warpSatToNextApsis(sim.mission.sat);
+    const dtCoast = warpSatToNextApsis(sim.mission.sat);
+    sim.simTime += dtCoast;
+    sim.earthAngle += OMEGA_EARTH * dtCoast;
     sim.mission.stableTimeSec = 0;
   } else if (action === 'missionFireBurn') {
     const dvSpeed = sim.params.plannedDv || 0;
@@ -489,9 +507,43 @@ function handleAction(action) {
   updateReadouts(true);
 }
 
-/* ---------------- Intro Carousel Modal ---------------- */
+/* ---------------- Scoped Workspace Popups (Welcome + Intro Carousel) ---------------- */
+function isWorkspaceOverlayOpen() {
+  return !dom.workspaceOverlay.hidden;
+}
+
+function hideWorkspaceOverlay() {
+  dom.welcomePanel.hidden = true;
+  dom.introPanel.hidden = true;
+  dom.workspaceOverlay.hidden = true;
+}
+
+function openWelcomeModal() {
+  dom.welcomeStartBtn.textContent =
+    progress.activeLesson > 1 || progress.completedLessons.length > 0
+      ? `Continue Lesson ${progress.activeLesson} >`
+      : 'Start Lesson 1 >';
+  dom.introPanel.hidden = true;
+  dom.welcomePanel.hidden = false;
+  dom.workspaceOverlay.hidden = false;
+  dom.welcomeStartBtn.focus();
+}
+
+function dismissWelcomeModal(openSlidesAfter = false) {
+  progress.seenWelcome = true;
+  saveProgress(progress);
+  hideWorkspaceOverlay();
+  if (openSlidesAfter) {
+    openIntroCarousel(getActiveLesson(), false);
+  }
+}
+
 function openIntroCarousel(lesson, forceOpen = false) {
-  if (!forceOpen && progress.viewedIntros.includes(lesson.id)) return;
+  if (!progress.seenWelcome && !forceOpen) return;
+  if (!forceOpen && progress.viewedIntros.includes(lesson.id)) {
+    hideWorkspaceOverlay();
+    return;
+  }
   const mod = MODULES.find((m) => m.id === lesson.moduleId);
   const slides = lesson.slides || [];
   if (!slides.length) return;
@@ -542,10 +594,11 @@ function openIntroCarousel(lesson, forceOpen = false) {
   });
 
   syncCarouselButtons(0);
-  if (!dom.introDialog.open) {
-    dom.introDialog.showModal();
-  }
+  dom.welcomePanel.hidden = true;
+  dom.introPanel.hidden = false;
+  dom.workspaceOverlay.hidden = false;
   dom.introTrack.scrollLeft = 0;
+  dom.introNextBtn.focus();
 }
 
 function markIntroViewed(lessonId) {
@@ -557,9 +610,7 @@ function markIntroViewed(lessonId) {
 
 function closeIntroCarousel() {
   markIntroViewed(getActiveLesson().id);
-  if (dom.introDialog.open) {
-    dom.introDialog.close();
-  }
+  hideWorkspaceOverlay();
 }
 
 function scrollToSlide(targetIdx) {
@@ -615,6 +666,10 @@ function handleCarouselSettle() {
 
 /* ---------------- Lesson Switching & UI Updates ---------------- */
 function selectLesson(lessonId) {
+  if (!dom.welcomePanel.hidden) {
+    progress.seenWelcome = true;
+    hideWorkspaceOverlay();
+  }
   progress.activeLesson = lessonId;
   saveProgress(progress);
   sim = createInitialSimState(lessonId);
@@ -695,8 +750,8 @@ function stepSimulation(realDtSec) {
   sim.simTime += simDt;
   sim.earthAngle += OMEGA_EARTH * simDt;
 
-  // Always advance ISS target marker in L17
-  if (lesson.id === 17) {
+  // Always advance ISS target marker on launch-window missions (L15)
+  if (MISSION_BRIEFS[lesson.id]?.requiresWindow) {
     sim.issTheta += ((2 * Math.PI) / orbitalPeriod(R_EARTH + 400)) * simDt;
   }
 
@@ -728,21 +783,35 @@ function stepSimulation(realDtSec) {
     const omega = isGeo ? OMEGA_EARTH : (2 * Math.PI) / orbitalPeriod(r);
     const dTheta = omega * simDt;
     sim.theta += dTheta;
-    sim.angleSwept += dTheta;
 
     const omegaLeo = (2 * Math.PI) / orbitalPeriod(R_EARTH + 400);
     sim.refTheta += omegaLeo * simDt;
 
+    if (lesson.id === 2) {
+      const hours = orbitalPeriod(r) / 3600;
+      if (Math.abs(hours - 12.0) <= 0.25) {
+        if (sim.angleSwept === 0) {
+          // Anchor green verification sweep at the satellite's current angle when entering target band
+          sim.sweepStartTheta = sim.theta - dTheta;
+        }
+        sim.angleSwept += dTheta;
+      } else {
+        sim.angleSwept = 0;
+        sim.sweepStartTheta = sim.theta;
+      }
+    }
+
     if (lesson.id === 3) {
       const T = orbitalPeriod(r);
-      if (Math.abs(sim.params.altitude - GEO_ALT_KM) <= 400 && Math.abs(T - 86164.09) <= 900) {
+      const lonDiff = Math.abs(signedAngleDiffDeg(sim.theta, sim.earthAngle));
+      if (Math.abs(sim.params.altitude - GEO_ALT_KM) <= 400 && Math.abs(T - 86164.09) <= 900 && lonDiff <= 45) {
         sim.observeTimeSec += realDtSec;
       } else {
         sim.observeTimeSec = 0;
       }
     }
   } else if (lesson.id === 4) {
-    const rp = R_EARTH + 400;
+    const rp = R_EARTH + 345;
     const orbit = orbitFromState2D([rp, 0], [0, sim.params.perigeeSpeed]);
     if (Number.isFinite(orbit.a) && orbit.e < 0.99) {
       const n = Math.sqrt(MU_EARTH / (orbit.a * orbit.a * orbit.a));
@@ -783,6 +852,7 @@ function stepSimulation(realDtSec) {
       }
     }
   } else if (lesson.moduleId === 5) {
+    const brief = MISSION_BRIEFS[lesson.id];
     if (sim.mission.launched) {
       const next = advanceKeplerState(sim.mission.sat.pos, sim.mission.sat.vel, simDt, sim.mission.incDeg);
       sim.mission.sat.pos = next.pos;
@@ -790,30 +860,15 @@ function stepSimulation(realDtSec) {
       const orbit = orbitFromState2D(next.pos, next.vel);
       sim.theta = orbit.omega + orbit.nu;
 
-      const brief = MISSION_BRIEFS[lesson.id];
-      const hpOk =
-        brief.mode === 'elliptical'
-          ? orbit.hp >= brief.targetHpMin
-          : orbit.hp >= brief.targetAltMin && orbit.hp <= brief.targetAltMax;
-      const haOk =
-        brief.mode === 'elliptical'
-          ? Number.isFinite(orbit.ha) && orbit.ha >= brief.targetHaMin
-          : Number.isFinite(orbit.ha) && orbit.ha >= brief.targetAltMin && orbit.ha <= brief.targetAltMax;
-      const eccOk = brief.mode === 'elliptical' ? orbit.e >= brief.minEcc && orbit.e < 1 : orbit.e <= brief.maxEcc;
-      const incOk = sim.mission.incDeg >= brief.targetIncMin && sim.mission.incDeg <= brief.targetIncMax;
-      const dvOk = sim.mission.totalDv <= brief.maxTotalDv;
-      const winOk =
-        !brief.requiresWindow ||
-        planeAngleDiffDeg(sim.mission.incDeg, sim.mission.raanDeg, 51.6, brief.targetRaanDeg) <= brief.maxPlaneErrorDeg;
-
-      if (hpOk && haOk && eccOk && incOk && dvOk && winOk) {
+      const status = evaluateMissionChecks(brief, sim);
+      if (status && status.allMet) {
         sim.mission.stableTimeSec += realDtSec;
       } else {
         sim.mission.stableTimeSec = 0;
       }
     } else {
       sim.theta += ((2 * Math.PI) / 5500) * simDt;
-      if (lesson.id === 17) {
+      if (brief.requiresWindow) {
         sim.params.scrubHours = ((sim.earthAngle / (2 * Math.PI)) * 24) % 24;
         const scrubSlider = document.getElementById('ctrl-scrubHours');
         if (scrubSlider) {
@@ -869,6 +924,11 @@ dom.warpSelect.addEventListener('change', () => {
   sim.warp = Number(dom.warpSelect.value);
 });
 
+dom.openWelcomeBtn.addEventListener('click', openWelcomeModal);
+dom.welcomeCloseBtn.addEventListener('click', () => dismissWelcomeModal(false));
+dom.welcomeSkipBtn.addEventListener('click', () => dismissWelcomeModal(false));
+dom.welcomeStartBtn.addEventListener('click', () => dismissWelcomeModal(true));
+
 dom.openSlidesBtn.addEventListener('click', () => {
   openIntroCarousel(getActiveLesson(), true);
 });
@@ -880,6 +940,20 @@ dom.introNextBtn.addEventListener('click', () => {
     closeIntroCarousel();
   } else {
     scrollToSlide(introSlideIdx + 1);
+  }
+});
+
+// Close scoped workspace overlay when clicking shaded area or pressing Escape
+dom.workspaceOverlay.addEventListener('pointerdown', (e) => {
+  if (e.target !== dom.workspaceOverlay) return;
+  if (!dom.welcomePanel.hidden) dismissWelcomeModal(false);
+  else if (!dom.introPanel.hidden) closeIntroCarousel();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isWorkspaceOverlayOpen()) {
+    if (!dom.welcomePanel.hidden) dismissWelcomeModal(false);
+    else if (!dom.introPanel.hidden) closeIntroCarousel();
   }
 });
 
@@ -904,10 +978,6 @@ dom.introTrack.addEventListener('scroll', () => {
 if ('onscrollend' in window) {
   dom.introTrack.addEventListener('scrollend', handleCarouselSettle);
 }
-
-dom.introDialog.addEventListener('close', () => {
-  markIntroViewed(getActiveLesson().id);
-});
 
 dom.completeBtn.addEventListener('click', () => {
   if (!currentChallengePassed) return;
@@ -937,7 +1007,8 @@ dom.resetDialog.addEventListener('close', () => {
   if (dom.resetDialog.returnValue === 'confirm') {
     progress = clearProgress();
     sim = createInitialSimState(1);
-    loadLessonUI(true);
+    loadLessonUI(false);
+    openWelcomeModal();
   }
   dom.resetDialog.returnValue = '';
 });
@@ -958,8 +1029,10 @@ function installLightDismissFallback(dialogEl) {
 }
 
 installLightDismissFallback(dom.resetDialog);
-installLightDismissFallback(dom.introDialog);
 
-// Initialize
-loadLessonUI(true);
+// Initialize: show Welcome popup on first visit inside workspace, otherwise open lesson UI
+loadLessonUI(progress.seenWelcome);
+if (!progress.seenWelcome) {
+  openWelcomeModal();
+}
 window.requestAnimationFrame(loop);

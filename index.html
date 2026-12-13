@@ -27,6 +27,9 @@
       </nav>
 
       <div class="sidebar-footer">
+        <button id="open-welcome-btn" type="button" class="btn btn-secondary btn-sm">
+          Welcome Guide
+        </button>
         <button id="open-reset-btn" type="button" class="btn btn-ghost btn-sm">
           Reset Progress
         </button>
@@ -112,45 +115,97 @@
           </div>
         </div>
       </section>
+
+      <!-- Workspace-Scoped Overlay: Welcome Menu + Lesson Slides (Leaves Left Sidebar Uncovered & Clickable) -->
+      <div id="workspace-overlay" class="workspace-overlay" hidden>
+        <!-- Welcome Guide Popup -->
+        <section
+          id="welcome-panel"
+          class="overlay-card welcome-card"
+          role="dialog"
+          aria-labelledby="welcome-title"
+          hidden
+        >
+          <div class="intro-header">
+            <div>
+              <p class="intro-kicker">Interactive Orbital Mechanics Course</p>
+              <h1 id="welcome-title" class="intro-title">Welcome to OrbitLab Edu</h1>
+            </div>
+            <button id="welcome-close-btn" type="button" class="btn-icon intro-close-btn" aria-label="Close welcome guide">
+              ✕
+            </button>
+          </div>
+
+          <p class="welcome-lead">
+            Explore orbital physics step-by-step from circular orbits to multi-burn mission launches across 17 hands-on simulations.
+          </p>
+
+          <div class="welcome-modules" aria-label="Course modules overview">
+            <div class="welcome-mod-item"><strong>M1 · Circular Orbits</strong><span>Gravity freefall, speed vs. size, LEO/MEO/GEO</span></div>
+            <div class="welcome-mod-item"><strong>M2 · Ellipses &amp; Transfers</strong><span>Apogee/perigee, burns &amp; Hohmann climbs</span></div>
+            <div class="welcome-mod-item"><strong>M3 · Planes &amp; Orbits</strong><span>Inclination, Sun-Synchronous &amp; Molniya</span></div>
+            <div class="welcome-mod-item"><strong>M4 · Launch &amp; Δv</strong><span>Earth spin, azimuth, windows &amp; budgets</span></div>
+            <div class="welcome-mod-item welcome-mod-wide"><strong>M5 · 5 Launch Missions</strong><span>SSO imaging, GPS MEO, ISS rendezvous, Gulf GEO &amp; US-Russia Molniya</span></div>
+          </div>
+
+          <div class="slide-callout">
+            Tip: Use the left sidebar anytime to jump lessons, adjust sliders &amp; Time Warp below, and hit the green Goal pill to unlock <strong>Complete &gt;</strong>.
+          </div>
+
+          <div class="intro-footer">
+            <button id="welcome-skip-btn" type="button" class="btn btn-ghost btn-sm">
+              Explore Freely
+            </button>
+            <button id="welcome-start-btn" type="button" class="btn btn-primary">
+              Start Lesson 1 &gt;
+            </button>
+          </div>
+        </section>
+
+        <!-- Scoped Lesson Intro Carousel -->
+        <section
+          id="intro-panel"
+          class="overlay-card intro-carousel"
+          role="dialog"
+          aria-roledescription="carousel"
+          aria-labelledby="intro-dialog-title"
+          hidden
+        >
+          <div class="intro-header">
+            <div>
+              <p id="intro-module-kicker" class="intro-kicker"></p>
+              <h1 id="intro-dialog-title" class="intro-title"></h1>
+            </div>
+            <button id="intro-close-btn" type="button" class="btn-icon intro-close-btn" aria-label="Close lesson intro">
+              ✕
+            </button>
+          </div>
+
+          <div id="intro-track" class="carousel-track" tabindex="0" role="group" aria-label="Lesson slides"></div>
+
+          <p id="intro-live-status" class="visually-hidden" role="status" aria-live="polite"></p>
+
+          <div class="intro-footer">
+            <button id="intro-skip-btn" type="button" class="btn btn-ghost btn-sm">
+              Skip
+            </button>
+
+            <nav id="intro-markers" class="carousel-markers" aria-label="Choose a slide"></nav>
+
+            <button id="intro-next-btn" type="button" class="btn btn-primary">
+              Next &gt;
+            </button>
+          </div>
+        </section>
+      </div>
     </main>
   </div>
-
-  <!-- Centered Lesson Intro Carousel Modal -->
-  <dialog id="intro-dialog" class="intro-dialog" closedby="any" aria-labelledby="intro-dialog-title">
-    <section class="intro-carousel" aria-roledescription="carousel" aria-labelledby="intro-dialog-title">
-      <div class="intro-header">
-        <div>
-          <p id="intro-module-kicker" class="intro-kicker"></p>
-          <h1 id="intro-dialog-title" class="intro-title"></h1>
-        </div>
-        <button id="intro-close-btn" type="button" class="btn-icon intro-close-btn" aria-label="Close lesson intro">
-          ✕
-        </button>
-      </div>
-
-      <div id="intro-track" class="carousel-track" tabindex="0" role="group" aria-label="Lesson slides"></div>
-
-      <p id="intro-live-status" class="visually-hidden" role="status" aria-live="polite"></p>
-
-      <div class="intro-footer">
-        <button id="intro-skip-btn" type="button" class="btn btn-ghost btn-sm">
-          Skip
-        </button>
-
-        <nav id="intro-markers" class="carousel-markers" aria-label="Choose a slide"></nav>
-
-        <button id="intro-next-btn" type="button" class="btn btn-primary">
-          Next &gt;
-        </button>
-      </div>
-    </section>
-  </dialog>
 
   <!-- Native Modal Confirmation for Reset Progress -->
   <dialog id="reset-dialog" closedby="any" aria-labelledby="reset-dialog-title">
     <form method="dialog" class="dialog-body">
       <h1 id="reset-dialog-title">Reset Course Progress?</h1>
-      <p>This will clear all completed lesson checkmarks and intro history saved in this browser.</p>
+      <p>This will clear all completed lesson checkmarks, welcome status, and intro history saved in this browser.</p>
       <div class="dialog-actions">
         <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
         <button type="submit" value="confirm" class="btn btn-danger">Reset All</button>

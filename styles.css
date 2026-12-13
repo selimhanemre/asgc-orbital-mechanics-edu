@@ -196,10 +196,12 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
 
 /* Right Column: Simulation Stage + Bottom Console */
 .workspace {
+  position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1.85fr) auto;
   min-inline-size: 0;
@@ -769,19 +771,83 @@ dialog::backdrop {
   gap: 10px;
 }
 
-/* Centered Intro Carousel Dialog */
-dialog.intro-dialog {
-  inline-size: min(620px, calc(100% - 32px));
-  max-inline-size: 620px;
+/* Workspace-Scoped Overlay (Covers Right Stage + Bottom Console; Never Covers Left Sidebar) */
+[hidden] {
+  display: none !important;
+}
+
+.workspace-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(3, 7, 18, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.overlay-card {
+  inline-size: min(630px, 100%);
+  max-block-size: 100%;
+  overflow-y: auto;
+  border: 1px solid rgba(56, 189, 248, 0.42);
   border-radius: var(--radius-lg);
-  border-color: rgba(56, 189, 248, 0.42);
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.72);
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+}
+
+.welcome-lead {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.welcome-modules {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.welcome-mod-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(16, 24, 45, 0.88);
+}
+
+.welcome-mod-item strong {
+  font-size: 0.79rem;
+  color: var(--accent-cyan);
+}
+
+.welcome-mod-item span {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.welcome-mod-wide {
+  grid-column: 1 / -1;
 }
 
 .intro-carousel {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 18px 20px 18px;
+  padding: 18px 20px;
 }
 
 .intro-header {
@@ -927,6 +993,10 @@ dialog.intro-dialog {
   }
 
   .reading-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .welcome-modules {
     grid-template-columns: 1fr;
   }
 }
